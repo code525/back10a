@@ -1,6 +1,7 @@
 package freight.atexproject.config;
 
 
+import freight.atexproject.entity.User;
 import freight.atexproject.exceptions.ResourceNotFoundException;
 import freight.atexproject.repository.UserRepository;
 import org.springframework.context.annotation.Bean;
@@ -30,9 +31,18 @@ public class ApplicationConfig {
 
     @Bean
     public UserDetailsService userDetailsService() {
-        return username -> userRepository.findByEmail(username)
-                .orElseThrow(() -> new ResourceNotFoundException("User", "email", username));
+        return email -> {
+            User user = userRepository.findByEmail(email)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+
+            return new CustomUserDetails(user);
+        };
     }
+//    @Bean
+//    public UserDetailsService userDetailsService() {
+//        return username -> userRepository.findByEmail(username)
+//                .orElseThrow(() -> new ResourceNotFoundException("User", "email", username));
+//    }
 
     @Bean
     public AuthenticationProvider authenticationProvider() {

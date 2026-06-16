@@ -25,14 +25,19 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Page<User> findByStatus(UserStatus status, Pageable pageable);
 
+
     @Query("""
-            SELECT u FROM User u
-            WHERE (:role IS NULL OR u.role = :role)
-            AND (:status IS NULL OR u.status = :status)
-            AND (:search IS NULL OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%'))
-                 OR LOWER(u.firstName) LIKE LOWER(CONCAT('%', :search, '%'))
-                 OR LOWER(u.lastName) LIKE LOWER(CONCAT('%', :search, '%')))
-            """)
+        SELECT u FROM User u
+        WHERE (:role IS NULL OR u.role = :role)
+        AND (:status IS NULL OR u.status = :status)
+        AND (
+            :search IS NULL OR
+            LOWER(u.email)     LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))
+            OR LOWER(u.firstName) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))
+            OR LOWER(u.lastName)  LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))
+        )
+        ORDER BY u.createdAt DESC
+        """)
     Page<User> findAllWithFilters(
             @Param("role") Role role,
             @Param("status") UserStatus status,
