@@ -1,11 +1,7 @@
 package freight.atexproject.service;
 
-import freight.atexproject.dtos.AnswerInquiryRequest;
-import freight.atexproject.dtos.CreateInquiryRequest;
-import freight.atexproject.dtos.InquiryResponse;
-import freight.atexproject.dtos.InquirySummaryResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.enums.InquiryStatus;
-import freight.atexproject.enums.InquiryType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -13,41 +9,35 @@ import java.util.UUID;
 
 public interface InquiryService {
 
-    InquiryResponse create(CreateInquiryRequest request, String supplierEmail);
+    InquiryResponse create(CreateInquiryRequest request, String buyerEmail);
 
-    InquiryResponse findById(UUID id, String requesterEmail);
+    InquiryResponse findById(UUID id);
 
-    Page<InquirySummaryResponse> findByRfqForAdmin(
-            UUID rfqId,
-            InquiryStatus status,
-            InquiryType type,
-            Pageable pageable
-    );
-
-    Page<InquirySummaryResponse> findByRfqForSupplier(
-            UUID rfqId,
-            String supplierEmail,
-            InquiryStatus status,
-            InquiryType type,
-            Pageable pageable
-    );
-
-    Page<InquirySummaryResponse> findByRfqForBuyer(
-            UUID rfqId,
-            String buyerEmail,
-            InquiryStatus status,
-            InquiryType type,
-            Pageable pageable
-    );
+    InquiryResponse findByReferenceNumber(String referenceNumber);
 
     Page<InquirySummaryResponse> findMyInquiries(
-            String supplierEmail,
-            InquiryStatus status,
-            InquiryType type,
-            Pageable pageable
+            String buyerEmail, InquiryStatus status, String search, Pageable pageable
     );
 
-    InquiryResponse answer(UUID id, AnswerInquiryRequest request, String responderEmail);
+    Page<InquirySummaryResponse> findAllForAdmin(
+            InquiryStatus status, UUID buyerId, UUID productId, String search, Pageable pageable
+    );
 
-    InquiryResponse close(UUID id, String requesterEmail);
+    // Inquiries forwarded to the calling supplier via their products
+    Page<InquirySummaryResponse> findForwardedToMe(String supplierEmail, Pageable pageable);
+
+    InquiryResponse update(UUID id, UpdateInquiryRequest request, String buyerEmail);
+
+    InquiryResponse submit(UUID id, String buyerEmail);
+
+    InquiryResponse cancel(UUID id, String buyerEmail);
+
+    // Admin: approve or reject
+    InquiryResponse validate(UUID id, ValidateInquiryRequest request, String adminEmail);
+
+    // Admin: forward approved inquiry to product owner(s)
+    InquiryResponse forwardToSuppliers(UUID id, String adminEmail);
+
+    // Buyer: award a supplier (sets status AWARDED then CLOSED)
+    InquiryResponse award(UUID id, String buyerEmail);
 }

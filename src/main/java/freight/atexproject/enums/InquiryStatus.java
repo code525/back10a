@@ -1,7 +1,13 @@
 package freight.atexproject.enums;
 
 public enum InquiryStatus {
-    OPEN,
-    ANSWERED,
-    CLOSED
+    DRAFT,
+    SUBMITTED,
+    UNDER_ADMIN_REVIEW,
+    APPROVED,
+    REJECTED,
+    FORWARDED_TO_SUPPLIERS,
+    AWARDED,
+    CLOSED,
+    CANCELLED
 }

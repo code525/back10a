@@ -1,16 +1,12 @@
 package freight.atexproject.service;
 
 
-import freight.atexproject.dtos.CreateRfqRequest;
-import freight.atexproject.dtos.UpdateRfqRequest;
-import freight.atexproject.dtos.RfqResponse;
-import freight.atexproject.dtos.RfqSummaryResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
-import java.time.LocalDateTime;
 import java.util.UUID;
 
 public interface RfqService {
@@ -22,29 +18,30 @@ public interface RfqService {
     RfqResponse findByReferenceNumber(String referenceNumber);
 
     Page<RfqSummaryResponse> findAllForAdmin(
-            RfqStatus status,
-            RfqPriority priority,
-            UUID buyerId,
-            String search,
-            LocalDateTime deadlineBefore,
-            Pageable pageable
+            RfqStatus status, RfqPriority priority, UUID buyerId, String search, Pageable pageable
     );
 
     Page<RfqSummaryResponse> findAllForBuyer(
-            String buyerEmail,
-            RfqStatus status,
-            RfqPriority priority,
-            String search,
-            Pageable pageable
+            String buyerEmail, RfqStatus status, RfqPriority priority, String search, Pageable pageable
     );
+
+    // Published RFQs visible to suppliers (for matching / browsing)
+    Page<RfqSummaryResponse> findPublished(Pageable pageable);
 
     RfqResponse update(UUID id, UpdateRfqRequest request, String buyerEmail);
 
-    RfqResponse publish(UUID id, String buyerEmail);
-
-    RfqResponse close(UUID id, String buyerEmail);
+    RfqResponse submit(UUID id, String buyerEmail);
 
     RfqResponse cancel(UUID id, String buyerEmail);
+
+    // Admin: approve or reject
+    RfqResponse validate(UUID id, ValidateRfqRequest request, String adminEmail);
+
+    // Admin: publish an approved RFQ (triggers AI matching downstream)
+    RfqResponse publish(UUID id, String adminEmail);
+
+    // Buyer: award a supplier
+    RfqResponse award(UUID id, String buyerEmail);
 
     void delete(UUID id, String buyerEmail);
 }

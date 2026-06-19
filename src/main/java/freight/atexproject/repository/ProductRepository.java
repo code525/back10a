@@ -1,0 +1,61 @@
+package freight.atexproject.repository;
+
+import freight.atexproject.entity.Product;
+import freight.atexproject.enums.ProductStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.util.UUID;
+
+@Repository
+public interface ProductRepository extends JpaRepository<Product, UUID> {
+
+    @Query("""
+            SELECT p FROM Product p
+            WHERE p.status = 'APPROVED'
+            AND (:category    IS NULL OR LOWER(p.category)    LIKE LOWER(CONCAT('%', :category, '%')))
+            AND (:search      IS NULL
+                 OR LOWER(p.name)        LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(p.description) LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(p.brand)       LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Product> findApprovedWithFilters(
+            @Param("category") String category,
+            @Param("search")   String search,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT p FROM Product p
+            WHERE p.supplier.id = :supplierId
+            AND (:status IS NULL OR p.status = :status)
+            AND (:search IS NULL
+                 OR LOWER(p.name)     LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(p.category) LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Product> findBySupplierWithFilters(
+            @Param("supplierId") UUID supplierId,
+            @Param("status")     ProductStatus status,
+            @Param("search")     String search,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT p FROM Product p
+            WHERE (:status     IS NULL OR p.status      = :status)
+            AND   (:supplierId IS NULL OR p.supplier.id = :supplierId)
+            AND   (:search     IS NULL
+                   OR LOWER(p.name)     LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(p.category) LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Product> findAllWithFilters(
+            @Param("status")     ProductStatus status,
+            @Param("supplierId") UUID supplierId,
+            @Param("search")     String search,
+            Pageable pageable
+    );
+}

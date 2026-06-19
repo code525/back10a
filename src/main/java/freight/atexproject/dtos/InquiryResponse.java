@@ -10,26 +10,31 @@ import java.util.UUID;
 @Builder
 public record InquiryResponse(
         UUID id,
-        RfqSummary rfq,
-        SupplierSummary supplier,
-        InquiryType type,
+        String referenceNumber,
+        BuyerSummary buyer,
+        ProductSummary product,
         InquiryStatus status,
-        String subject,
-        String question,
-        String answer,
-        AnsweredBySummary answeredBy,
-        LocalDateTime answeredAt,
-        Boolean isPublic,
+        String title,
+        String description,
+        QuotationRequestFormResponse form,
+        ValidatedBySummary validatedBy,
+        LocalDateTime validatedAt,
+        String rejectionReason,
+        String adminNotes,
+        LocalDateTime forwardedAt,
+        LocalDateTime awardedAt,
+        LocalDateTime closedAt,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
     @Builder
-    public record RfqSummary(UUID id, String referenceNumber, String title) {}
+    public record BuyerSummary(UUID id, String firstName, String lastName,
+                               String email, String companyName) {}
 
     @Builder
-    public record SupplierSummary(UUID id, String firstName, String lastName,
-                                  String email, String companyName) {}
+    public record ProductSummary(UUID id, String name, String category,
+                                 String unitOfMeasure, String supplierCompanyName) {}
 
     @Builder
-    public record AnsweredBySummary(UUID id, String firstName, String lastName, String email) {}
+    public record ValidatedBySummary(UUID id, String firstName, String lastName, String email) {}
 }

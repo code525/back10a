@@ -1,3 +1,4 @@
+/*
 package freight.atexproject.entity;
 
 import jakarta.persistence.*;
@@ -39,4 +40,4 @@ public class RfqItem extends BaseEntity {
 
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
-}
+}*/

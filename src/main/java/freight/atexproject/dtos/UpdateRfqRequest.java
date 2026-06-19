@@ -6,10 +6,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.Builder;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.util.List;
-
 @Builder
 public record UpdateRfqRequest(
 
@@ -21,22 +17,18 @@ public record UpdateRfqRequest(
 
         RfqPriority priority,
 
-        @Future(message = "Submission deadline must be in the future")
-        LocalDateTime submissionDeadline,
+        // Manually entered product
+        @Size(max = 255, message = "Product name must not exceed 255 characters")
+        String productName,
 
-        @DecimalMin(value = "0.00", message = "Budget must be non-negative")
-        @Digits(integer = 17, fraction = 2, message = "Budget format is invalid")
-        BigDecimal budget,
+        @Size(max = 100, message = "Product category must not exceed 100 characters")
+        String productCategory,
 
-        @Size(max = 10, message = "Currency code must not exceed 10 characters")
-        String currency,
-
-        @Size(max = 255, message = "Delivery location must not exceed 255 characters")
-        String deliveryLocation,
-
-        @Size(max = 10000, message = "Terms and conditions must not exceed 10000 characters")
-        String termsAndConditions,
+        @Size(max = 5000, message = "Product specifications must not exceed 5000 characters")
+        String productSpecifications,
 
         @Valid
-        List<RfqItemRequest> items
-) {}
+        QuotationRequestFormDto form
+
+) {
+}

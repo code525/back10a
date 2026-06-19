@@ -11,53 +11,57 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
 public interface InquiryRepository extends JpaRepository<Inquiry, UUID> {
 
+    boolean existsByReferenceNumber(String referenceNumber);
+
+    Optional<Inquiry> findByReferenceNumber(String referenceNumber);
+
     @Query("""
             SELECT i FROM Inquiry i
-            WHERE i.rfq.id = :rfqId
+            WHERE i.buyer.id = :buyerId
             AND (:status IS NULL OR i.status = :status)
-            AND (:type   IS NULL OR i.type   = :type)
+            AND (:search IS NULL
+                 OR LOWER(i.title)           LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(i.referenceNumber) LIKE LOWER(CONCAT('%', :search, '%')))
             """)
-    Page<Inquiry> findByRfqWithFilters(
-            @Param("rfqId")  UUID rfqId,
-            @Param("status") InquiryStatus status,
-            @Param("type")   InquiryType type,
+    Page<Inquiry> findByBuyerWithFilters(
+            @Param("buyerId") UUID buyerId,
+            @Param("status")  InquiryStatus status,
+            @Param("search")  String search,
             Pageable pageable
     );
 
     @Query("""
             SELECT i FROM Inquiry i
-            WHERE i.rfq.id = :rfqId
-            AND (i.isPublic = true OR i.supplier.id = :requesterId)
-            AND (:status IS NULL OR i.status = :status)
-            AND (:type   IS NULL OR i.type   = :type)
+            WHERE (:status    IS NULL OR i.status       = :status)
+            AND   (:buyerId   IS NULL OR i.buyer.id     = :buyerId)
+            AND   (:productId IS NULL OR i.product.id   = :productId)
+            AND   (:search    IS NULL
+                   OR LOWER(i.title)           LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(i.referenceNumber) LIKE LOWER(CONCAT('%', :search, '%')))
             """)
-    Page<Inquiry> findByRfqVisibleToSupplier(
-            @Param("rfqId")       UUID rfqId,
-            @Param("requesterId") UUID requesterId,
-            @Param("status")      InquiryStatus status,
-            @Param("type")        InquiryType type,
+    Page<Inquiry> findAllWithFilters(
+            @Param("status")    InquiryStatus status,
+            @Param("buyerId")   UUID buyerId,
+            @Param("productId") UUID productId,
+            @Param("search")    String search,
             Pageable pageable
     );
 
+    // Used by supplier matching: find inquiries forwarded to a supplier
+    // via their products
     @Query("""
             SELECT i FROM Inquiry i
-            WHERE i.supplier.id = :supplierId
-            AND (:status IS NULL OR i.status = :status)
-            AND (:type   IS NULL OR i.type   = :type)
+            WHERE i.product.supplier.id = :supplierId
+            AND i.status = 'FORWARDED_TO_SUPPLIERS'
             """)
-    Page<Inquiry> findBySupplierWithFilters(
+    Page<Inquiry> findForwardedToSupplier(
             @Param("supplierId") UUID supplierId,
-            @Param("status")     InquiryStatus status,
-            @Param("type")       InquiryType type,
             Pageable pageable
     );
-
-    long countByRfqIdAndStatus(UUID rfqId, InquiryStatus status);
-
-    boolean existsByRfqIdAndSupplierIdAndSubject(UUID rfqId, UUID supplierId, String subject);
 }

@@ -1,12 +1,7 @@
 package freight.atexproject.controllers;
 
-import freight.atexproject.dtos.AnswerInquiryRequest;
-import freight.atexproject.dtos.CreateInquiryRequest;
-import freight.atexproject.dtos.ApiResponse;
-import freight.atexproject.dtos.InquiryResponse;
-import freight.atexproject.dtos.InquirySummaryResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.enums.InquiryStatus;
-import freight.atexproject.enums.InquiryType;
 import freight.atexproject.service.InquiryService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -33,89 +28,38 @@ public class InquiryController {
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('SUPPLIER')")
+    @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<InquiryResponse>> create(
             @Valid @RequestBody CreateInquiryRequest request,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
         InquiryResponse response = inquiryService.create(request, userDetails.getUsername());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.success(response, "Inquiry submitted successfully"));
+                .body(ApiResponse.success(response, "Inquiry created successfully"));
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
-    public ResponseEntity<ApiResponse<InquiryResponse>> getById(
-            @PathVariable UUID id,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
-        InquiryResponse response = inquiryService.findById(id, userDetails.getUsername());
+    public ResponseEntity<ApiResponse<InquiryResponse>> getById(@PathVariable UUID id) {
+        InquiryResponse response = inquiryService.findById(id);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
-    // Admin — all inquiries for an RFQ
-    @GetMapping("/admin/rfq/{rfqId}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getByRfqForAdmin(
-            @PathVariable UUID rfqId,
-            @RequestParam(required = false) InquiryStatus status,
-            @RequestParam(required = false) InquiryType type,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection
+    @GetMapping("/reference/{referenceNumber}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> getByReference(
+            @PathVariable String referenceNumber
     ) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
-        Page<InquirySummaryResponse> result = inquiryService.findByRfqForAdmin(rfqId, status, type, pageable);
-        return ResponseEntity.ok(ApiResponse.success(result));
+        InquiryResponse response = inquiryService.findByReferenceNumber(referenceNumber);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
-    // Buyer — all inquiries on their own RFQ
-    @GetMapping("/buyer/rfq/{rfqId}")
-    @PreAuthorize("hasRole('BUYER')")
-    public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getByRfqForBuyer(
-            @PathVariable UUID rfqId,
-            @RequestParam(required = false) InquiryStatus status,
-            @RequestParam(required = false) InquiryType type,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
-        Page<InquirySummaryResponse> result = inquiryService.findByRfqForBuyer(
-                rfqId, userDetails.getUsername(), status, type, pageable
-        );
-        return ResponseEntity.ok(ApiResponse.success(result));
-    }
-
-    // Supplier — own + public inquiries for an RFQ
-    @GetMapping("/supplier/rfq/{rfqId}")
-    @PreAuthorize("hasRole('SUPPLIER')")
-    public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getByRfqForSupplier(
-            @PathVariable UUID rfqId,
-            @RequestParam(required = false) InquiryStatus status,
-            @RequestParam(required = false) InquiryType type,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
-        Page<InquirySummaryResponse> result = inquiryService.findByRfqForSupplier(
-                rfqId, userDetails.getUsername(), status, type, pageable
-        );
-        return ResponseEntity.ok(ApiResponse.success(result));
-    }
-
-    // Supplier — all their own inquiries across all RFQs
+    // Buyer: own inquiries
     @GetMapping("/my")
-    @PreAuthorize("hasRole('SUPPLIER')")
+    @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getMyInquiries(
             @RequestParam(required = false) InquiryStatus status,
-            @RequestParam(required = false) InquiryType type,
+            @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "createdAt") String sortBy,
@@ -124,29 +68,107 @@ public class InquiryController {
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
         Page<InquirySummaryResponse> result = inquiryService.findMyInquiries(
-                userDetails.getUsername(), status, type, pageable
+                userDetails.getUsername(), status, search, pageable
         );
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 
-    @PostMapping("/{id}/answer")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BUYER')")
-    public ResponseEntity<ApiResponse<InquiryResponse>> answer(
-            @PathVariable UUID id,
-            @Valid @RequestBody AnswerInquiryRequest request,
-            @AuthenticationPrincipal UserDetails userDetails
+    // Admin: all inquiries
+    @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getAll(
+            @RequestParam(required = false) InquiryStatus status,
+            @RequestParam(required = false) UUID buyerId,
+            @RequestParam(required = false) UUID productId,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection
     ) {
-        InquiryResponse response = inquiryService.answer(id, request, userDetails.getUsername());
-        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry answered successfully"));
+        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
+        Page<InquirySummaryResponse> result = inquiryService.findAllForAdmin(
+                status, buyerId, productId, search, pageable
+        );
+        return ResponseEntity.ok(ApiResponse.success(result));
     }
 
-    @PostMapping("/{id}/close")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
-    public ResponseEntity<ApiResponse<InquiryResponse>> close(
+    // Supplier: inquiries forwarded to them via their products
+    @GetMapping("/forwarded-to-me")
+    @PreAuthorize("hasRole('SUPPLIER')")
+    public ResponseEntity<ApiResponse<Page<InquirySummaryResponse>>> getForwardedToMe(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
+        Page<InquirySummaryResponse> result = inquiryService.findForwardedToMe(
+                userDetails.getUsername(), pageable
+        );
+        return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
+    @PutMapping("/{id}")
+    @PreAuthorize("hasRole('BUYER')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> update(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateInquiryRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        InquiryResponse response = inquiryService.update(id, request, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry updated successfully"));
+    }
+
+    @PostMapping("/{id}/submit")
+    @PreAuthorize("hasRole('BUYER')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> submit(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        InquiryResponse response = inquiryService.close(id, userDetails.getUsername());
-        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry closed successfully"));
+        InquiryResponse response = inquiryService.submit(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry submitted for admin review"));
+    }
+
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("hasRole('BUYER')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> cancel(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        InquiryResponse response = inquiryService.cancel(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry cancelled"));
+    }
+
+    @PostMapping("/{id}/validate")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> validate(
+            @PathVariable UUID id,
+            @Valid @RequestBody ValidateInquiryRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        InquiryResponse response = inquiryService.validate(id, request, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry validation processed"));
+    }
+
+    @PostMapping("/{id}/forward")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> forwardToSuppliers(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        InquiryResponse response = inquiryService.forwardToSuppliers(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Inquiry forwarded to suppliers"));
+    }
+
+    @PostMapping("/{id}/award")
+    @PreAuthorize("hasRole('BUYER')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> award(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        InquiryResponse response = inquiryService.award(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Supplier awarded successfully"));
     }
 }

@@ -7,16 +7,15 @@ import lombok.Builder;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+
 @Builder
 public record InquirySummaryResponse(
         UUID id,
-        String rfqReferenceNumber,
-        String rfqTitle,
-        String supplierCompanyName,
-        InquiryType type,
+        String referenceNumber,
+        String title,
         InquiryStatus status,
-        String subject,
-        Boolean isPublic,
-        LocalDateTime answeredAt,
+        String buyerCompanyName,
+        String productName,
+        String productCategory,
         LocalDateTime createdAt
 ) {}

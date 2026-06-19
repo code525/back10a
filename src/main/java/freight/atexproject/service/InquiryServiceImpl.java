@@ -1,21 +1,16 @@
 package freight.atexproject.service;
 
-import freight.atexproject.dtos.AnswerInquiryRequest;
-import freight.atexproject.dtos.CreateInquiryRequest;
-import freight.atexproject.dtos.InquiryResponse;
-import freight.atexproject.dtos.InquirySummaryResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.entity.Inquiry;
-import freight.atexproject.entity.Rfq;
+import freight.atexproject.entity.Product;
+
 import freight.atexproject.entity.User;
-import freight.atexproject.enums.InquiryStatus;
-import freight.atexproject.enums.InquiryType;
-import freight.atexproject.enums.Role;
-import freight.atexproject.enums.RfqStatus;
+import freight.atexproject.enums.*;
 import freight.atexproject.exceptions.BusinessException;
 import freight.atexproject.exceptions.ResourceNotFoundException;
 import freight.atexproject.mapper.InquiryMapper;
 import freight.atexproject.repository.InquiryRepository;
-import freight.atexproject.repository.RfqRepository;
+import freight.atexproject.repository.ProductRepository;
 import freight.atexproject.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -24,174 +19,280 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
 @Service
 @Slf4j
 public class InquiryServiceImpl implements InquiryService {
 
-    private final InquiryRepository inquiryRepository;
-    private final RfqRepository rfqRepository;
-    private final UserRepository userRepository;
-    private final InquiryMapper inquiryMapper;
+    private static final DateTimeFormatter REF_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final InquiryRepository  inquiryRepository;
+    private final ProductRepository  productRepository;
+    private final UserRepository     userRepository;
+    private final InquiryMapper      inquiryMapper;
 
     public InquiryServiceImpl(
             InquiryRepository inquiryRepository,
-            RfqRepository rfqRepository,
+            ProductRepository productRepository,
             UserRepository userRepository,
             InquiryMapper inquiryMapper
     ) {
         this.inquiryRepository = inquiryRepository;
-        this.rfqRepository = rfqRepository;
-        this.userRepository = userRepository;
-        this.inquiryMapper = inquiryMapper;
+        this.productRepository = productRepository;
+        this.userRepository    = userRepository;
+        this.inquiryMapper     = inquiryMapper;
     }
+
+    // -------------------------------------------------------------------------
+    // Create
+    // -------------------------------------------------------------------------
 
     @Override
     @Transactional
-    public InquiryResponse create(CreateInquiryRequest request, String supplierEmail) {
-        User supplier = loadUser(supplierEmail);
+    public InquiryResponse create(CreateInquiryRequest request, String buyerEmail) {
+        User buyer = loadUser(buyerEmail);
 
-        if (supplier.getRole() != Role.SUPPLIER) {
-            throw new BusinessException("Only suppliers can submit inquiries");
+        if (buyer.getRole() != Role.BUYER) {
+            throw new BusinessException("Only buyers can create inquiries");
         }
 
-        Rfq rfq = rfqRepository.findById(request.rfqId())
-                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", request.rfqId()));
+        Product product = productRepository.findById(request.productId())
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.productId()));
 
-        if (rfq.getStatus() != RfqStatus.PUBLISHED && rfq.getStatus() != RfqStatus.UNDER_REVIEW) {
-            throw new BusinessException("Inquiries can only be submitted for PUBLISHED or UNDER_REVIEW RFQs");
+        if (product.getStatus() != ProductStatus.APPROVED) {
+            throw new BusinessException("Inquiries can only be created for APPROVED products");
         }
 
-        Inquiry inquiry = inquiryMapper.toEntity(request);
-        inquiry.setRfq(rfq);
-        inquiry.setSupplier(supplier);
+        Inquiry inquiry = Inquiry.builder()
+                .referenceNumber(generateReferenceNumber())
+                .buyer(buyer)
+                .product(product)
+                .title(request.title())
+                .description(request.description())
+                .form(inquiryMapper.toFormEntity(request.form()))
+                .status(InquiryStatus.DRAFT)
+                .build();
 
         Inquiry saved = inquiryRepository.save(inquiry);
-        log.info("Inquiry created by supplier {} on RFQ {}", supplierEmail, rfq.getReferenceNumber());
+        log.info("Inquiry created: {} by buyer: {}", saved.getReferenceNumber(), buyerEmail);
 
         return inquiryMapper.toResponse(saved);
     }
 
+    // -------------------------------------------------------------------------
+    // Read
+    // -------------------------------------------------------------------------
+
     @Override
     @Transactional(readOnly = true)
-    public InquiryResponse findById(UUID id, String requesterEmail) {
-        Inquiry inquiry = loadInquiry(id);
-        User requester = loadUser(requesterEmail);
-
-        assertCanView(inquiry, requester);
-
-        return inquiryMapper.toResponse(inquiry);
+    public InquiryResponse findById(UUID id) {
+        return inquiryRepository.findById(id)
+                .map(inquiryMapper::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<InquirySummaryResponse> findByRfqForAdmin(
-            UUID rfqId, InquiryStatus status, InquiryType type, Pageable pageable
-    ) {
-        assertRfqExists(rfqId);
-        return inquiryRepository.findByRfqWithFilters(rfqId, status, type, pageable)
-                .map(inquiryMapper::toSummaryResponse);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Page<InquirySummaryResponse> findByRfqForSupplier(
-            UUID rfqId, String supplierEmail, InquiryStatus status, InquiryType type, Pageable pageable
-    ) {
-        assertRfqExists(rfqId);
-        User supplier = loadUser(supplierEmail);
-        return inquiryRepository.findByRfqVisibleToSupplier(rfqId, supplier.getId(), status, type, pageable)
-                .map(inquiryMapper::toSummaryResponse);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Page<InquirySummaryResponse> findByRfqForBuyer(
-            UUID rfqId, String buyerEmail, InquiryStatus status, InquiryType type, Pageable pageable
-    ) {
-        Rfq rfq = rfqRepository.findById(rfqId)
-                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", rfqId));
-
-        if (!rfq.getBuyer().getEmail().equals(buyerEmail)) {
-            throw new BusinessException("Access denied: RFQ does not belong to the current buyer");
-        }
-
-        return inquiryRepository.findByRfqWithFilters(rfqId, status, type, pageable)
-                .map(inquiryMapper::toSummaryResponse);
+    public InquiryResponse findByReferenceNumber(String referenceNumber) {
+        return inquiryRepository.findByReferenceNumber(referenceNumber)
+                .map(inquiryMapper::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "referenceNumber", referenceNumber));
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<InquirySummaryResponse> findMyInquiries(
-            String supplierEmail, InquiryStatus status, InquiryType type, Pageable pageable
+            String buyerEmail, InquiryStatus status, String search, Pageable pageable
     ) {
-        User supplier = loadUser(supplierEmail);
-        return inquiryRepository.findBySupplierWithFilters(supplier.getId(), status, type, pageable)
+        User buyer = loadUser(buyerEmail);
+        return inquiryRepository.findByBuyerWithFilters(buyer.getId(), status, search, pageable)
                 .map(inquiryMapper::toSummaryResponse);
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Page<InquirySummaryResponse> findAllForAdmin(
+            InquiryStatus status, UUID buyerId, UUID productId, String search, Pageable pageable
+    ) {
+        return inquiryRepository.findAllWithFilters(status, buyerId, productId, search, pageable)
+                .map(inquiryMapper::toSummaryResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<InquirySummaryResponse> findForwardedToMe(String supplierEmail, Pageable pageable) {
+        User supplier = loadUser(supplierEmail);
+        return inquiryRepository.findForwardedToSupplier(supplier.getId(), pageable)
+                .map(inquiryMapper::toSummaryResponse);
+    }
+
+    // -------------------------------------------------------------------------
+    // Buyer state transitions
+    // -------------------------------------------------------------------------
+
+    @Override
     @Transactional
-    public InquiryResponse answer(UUID id, AnswerInquiryRequest request, String responderEmail) {
-        Inquiry inquiry = loadInquiry(id);
-        User responder = loadUser(responderEmail);
+    public InquiryResponse update(UUID id, UpdateInquiryRequest request, String buyerEmail) {
+        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
 
-        boolean isBuyer = responder.getRole() == Role.BUYER
-                && inquiry.getRfq().getBuyer().getEmail().equals(responderEmail);
-        boolean isAdmin = responder.getRole() == Role.ADMIN;
-
-        if (!isBuyer && !isAdmin) {
-            throw new BusinessException("Only the RFQ owner (buyer) or an admin can answer inquiries");
+        if (inquiry.getStatus() != InquiryStatus.DRAFT
+                && inquiry.getStatus() != InquiryStatus.REJECTED) {
+            throw new BusinessException(
+                    "Only DRAFT or REJECTED inquiries can be updated. Current status: " + inquiry.getStatus()
+            );
         }
 
-        if (inquiry.getStatus() == InquiryStatus.CLOSED) {
-            throw new BusinessException("Cannot answer a closed inquiry");
+        if (request.title() != null)       inquiry.setTitle(request.title());
+        if (request.description() != null) inquiry.setDescription(request.description());
+        if (request.form() != null)        inquiry.setForm(inquiryMapper.toFormEntity(request.form()));
+
+        // Reset to DRAFT after updating a rejected inquiry
+        if (inquiry.getStatus() == InquiryStatus.REJECTED) {
+            inquiry.setStatus(InquiryStatus.DRAFT);
+            inquiry.setRejectionReason(null);
         }
 
-        inquiry.setAnswer(request.answer());
-        inquiry.setIsPublic(request.isPublic());
-        inquiry.setAnsweredBy(responder);
-        inquiry.setAnsweredAt(LocalDateTime.now());
-        inquiry.setStatus(InquiryStatus.ANSWERED);
-
-        Inquiry answered = inquiryRepository.save(inquiry);
-        log.info("Inquiry {} answered by {}", id, responderEmail);
-
-        return inquiryMapper.toResponse(answered);
+        Inquiry saved = inquiryRepository.save(inquiry);
+        return inquiryMapper.toResponse(saved);
     }
 
     @Override
     @Transactional
-    public InquiryResponse close(UUID id, String requesterEmail) {
-        Inquiry inquiry = loadInquiry(id);
-        User requester = loadUser(requesterEmail);
+    public InquiryResponse submit(UUID id, String buyerEmail) {
+        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
 
-        boolean isOwner  = inquiry.getSupplier().getEmail().equals(requesterEmail);
-        boolean isBuyer  = requester.getRole() == Role.BUYER
-                && inquiry.getRfq().getBuyer().getEmail().equals(requesterEmail);
-        boolean isAdmin  = requester.getRole() == Role.ADMIN;
-
-        if (!isOwner && !isBuyer && !isAdmin) {
-            throw new BusinessException("You are not authorized to close this inquiry");
+        if (inquiry.getStatus() != InquiryStatus.DRAFT) {
+            throw new BusinessException(
+                    "Only DRAFT inquiries can be submitted. Current status: " + inquiry.getStatus()
+            );
         }
 
-        if (inquiry.getStatus() == InquiryStatus.CLOSED) {
-            throw new BusinessException("Inquiry is already closed");
-        }
+        inquiry.setStatus(InquiryStatus.SUBMITTED);
 
-        inquiry.setStatus(InquiryStatus.CLOSED);
-        Inquiry closed = inquiryRepository.save(inquiry);
-        log.info("Inquiry {} closed by {}", id, requesterEmail);
+        Inquiry saved = inquiryRepository.save(inquiry);
+        log.info("Inquiry submitted: {}", saved.getReferenceNumber());
 
-        return inquiryMapper.toResponse(closed);
+        return inquiryMapper.toResponse(saved);
     }
 
-    // --- Private helpers ---
+    @Override
+    @Transactional
+    public InquiryResponse cancel(UUID id, String buyerEmail) {
+        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+
+        if (inquiry.getStatus() == InquiryStatus.AWARDED
+                || inquiry.getStatus() == InquiryStatus.CLOSED
+                || inquiry.getStatus() == InquiryStatus.CANCELLED) {
+            throw new BusinessException("Cannot cancel an inquiry with status: " + inquiry.getStatus());
+        }
+
+        inquiry.setStatus(InquiryStatus.CANCELLED);
+        inquiry.setClosedAt(LocalDateTime.now());
+
+        return inquiryMapper.toResponse(inquiryRepository.save(inquiry));
+    }
+
+    // -------------------------------------------------------------------------
+    // Admin state transitions
+    // -------------------------------------------------------------------------
+
+    @Override
+    @Transactional
+    public InquiryResponse validate(UUID id, ValidateInquiryRequest request, String adminEmail) {
+        Inquiry inquiry = loadInquiry(id);
+
+        if (inquiry.getStatus() != InquiryStatus.SUBMITTED
+                && inquiry.getStatus() != InquiryStatus.UNDER_ADMIN_REVIEW) {
+            throw new BusinessException(
+                    "Only SUBMITTED or UNDER_ADMIN_REVIEW inquiries can be validated. Current status: "
+                            + inquiry.getStatus()
+            );
+        }
+
+        InquiryStatus decision = request.decision();
+
+        if (decision != InquiryStatus.APPROVED && decision != InquiryStatus.REJECTED) {
+            throw new BusinessException("Decision must be APPROVED or REJECTED");
+        }
+
+        if (decision == InquiryStatus.REJECTED
+                && (request.rejectionReason() == null || request.rejectionReason().isBlank())) {
+            throw new BusinessException("Rejection reason is required when rejecting an inquiry");
+        }
+
+        User admin = loadUser(adminEmail);
+
+        inquiry.setStatus(decision);
+        inquiry.setValidatedBy(admin);
+        inquiry.setValidatedAt(LocalDateTime.now());
+        inquiry.setRejectionReason(request.rejectionReason());
+        inquiry.setAdminNotes(request.adminNotes());
+
+        Inquiry saved = inquiryRepository.save(inquiry);
+        log.info("Inquiry {} {} by admin {}", inquiry.getReferenceNumber(), decision, adminEmail);
+
+        return inquiryMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public InquiryResponse forwardToSuppliers(UUID id, String adminEmail) {
+        Inquiry inquiry = loadInquiry(id);
+
+        if (inquiry.getStatus() != InquiryStatus.APPROVED) {
+            throw new BusinessException(
+                    "Only APPROVED inquiries can be forwarded to suppliers. Current status: "
+                            + inquiry.getStatus()
+            );
+        }
+
+        inquiry.setStatus(InquiryStatus.FORWARDED_TO_SUPPLIERS);
+        inquiry.setForwardedAt(LocalDateTime.now());
+
+        Inquiry saved = inquiryRepository.save(inquiry);
+        log.info("Inquiry {} forwarded to suppliers by admin {}", inquiry.getReferenceNumber(), adminEmail);
+
+        return inquiryMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public InquiryResponse award(UUID id, String buyerEmail) {
+        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+
+        if (inquiry.getStatus() != InquiryStatus.FORWARDED_TO_SUPPLIERS) {
+            throw new BusinessException(
+                    "Only FORWARDED_TO_SUPPLIERS inquiries can be awarded. Current status: "
+                            + inquiry.getStatus()
+            );
+        }
+
+        inquiry.setStatus(InquiryStatus.AWARDED);
+        inquiry.setAwardedAt(LocalDateTime.now());
+
+        Inquiry saved = inquiryRepository.save(inquiry);
+        log.info("Inquiry {} awarded by buyer {}", inquiry.getReferenceNumber(), buyerEmail);
+
+        return inquiryMapper.toResponse(saved);
+    }
+
+    // -------------------------------------------------------------------------
+    // Private helpers
+    // -------------------------------------------------------------------------
 
     private Inquiry loadInquiry(UUID id) {
         return inquiryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
+    }
+
+    private Inquiry loadInquiryOwnedByBuyer(UUID id, String buyerEmail) {
+        Inquiry inquiry = loadInquiry(id);
+        if (!inquiry.getBuyer().getEmail().equals(buyerEmail)) {
+            throw new BusinessException("Access denied: inquiry does not belong to the current buyer");
+        }
+        return inquiry;
     }
 
     private User loadUser(String email) {
@@ -199,21 +300,16 @@ public class InquiryServiceImpl implements InquiryService {
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
     }
 
-    private void assertRfqExists(UUID rfqId) {
-        if (!rfqRepository.existsById(rfqId)) {
-            throw new ResourceNotFoundException("RFQ", "id", rfqId);
-        }
-    }
+    private String generateReferenceNumber() {
+        String datePart   = LocalDateTime.now().format(REF_DATE_FORMAT);
+        String uniquePart = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String candidate  = "INQ-" + datePart + "-" + uniquePart;
 
-    private void assertCanView(Inquiry inquiry, User requester) {
-        boolean isAdmin    = requester.getRole() == Role.ADMIN;
-        boolean isOwner    = inquiry.getSupplier().getId().equals(requester.getId());
-        boolean isBuyer    = requester.getRole() == Role.BUYER
-                && inquiry.getRfq().getBuyer().getId().equals(requester.getId());
-        boolean isPublic   = Boolean.TRUE.equals(inquiry.getIsPublic());
-
-        if (!isAdmin && !isOwner && !isBuyer && !isPublic) {
-            throw new BusinessException("Access denied: you are not authorized to view this inquiry");
+        while (inquiryRepository.existsByReferenceNumber(candidate)) {
+            uniquePart = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+            candidate  = "INQ-" + datePart + "-" + uniquePart;
         }
+
+        return candidate;
     }
 }

@@ -16,13 +16,47 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface RfqRepository extends JpaRepository<Rfq, UUID>, JpaSpecificationExecutor<Rfq> {
+public interface RfqRepository extends JpaRepository<Rfq, UUID> {
 
     boolean existsByReferenceNumber(String referenceNumber);
 
     Optional<Rfq> findByReferenceNumber(String referenceNumber);
 
+    @Query("""
+            SELECT r FROM Rfq r
+            WHERE r.buyer.id = :buyerId
+            AND (:status   IS NULL OR r.status   = :status)
+            AND (:priority IS NULL OR r.priority = :priority)
+            AND (:search   IS NULL
+                 OR LOWER(r.title)           LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(r.referenceNumber) LIKE LOWER(CONCAT('%', :search, '%'))
+                 OR LOWER(r.productName)     LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Rfq> findByBuyerWithFilters(
+            @Param("buyerId")  UUID buyerId,
+            @Param("status")   RfqStatus status,
+            @Param("priority") RfqPriority priority,
+            @Param("search")   String search,
+            Pageable pageable
+    );
 
-    @Query("SELECT COUNT(r) FROM Rfq r WHERE r.buyer.id = :buyerId AND r.status = :status")
-    long countByBuyerIdAndStatus(@Param("buyerId") UUID buyerId, @Param("status") RfqStatus status);
+    @Query("""
+            SELECT r FROM Rfq r
+            WHERE (:status   IS NULL OR r.status   = :status)
+            AND   (:priority IS NULL OR r.priority = :priority)
+            AND   (:buyerId  IS NULL OR r.buyer.id = :buyerId)
+            AND   (:search   IS NULL
+                   OR LOWER(r.title)           LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(r.referenceNumber) LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(r.productName)     LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Rfq> findAllWithFilters(
+            @Param("status")   RfqStatus status,
+            @Param("priority") RfqPriority priority,
+            @Param("buyerId")  UUID buyerId,
+            @Param("search")   String search,
+            Pageable pageable
+    );
+
+    long countByBuyerIdAndStatus(UUID buyerId, RfqStatus status);
 }

@@ -1,34 +1,26 @@
 package freight.atexproject.service;
 
-import freight.atexproject.dtos.CreateRfqRequest;
-import freight.atexproject.dtos.UpdateRfqRequest;
-import freight.atexproject.dtos.RfqResponse;
-import freight.atexproject.dtos.RfqSummaryResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.entity.Rfq;
-import freight.atexproject.entity.RfqItem;
 import freight.atexproject.entity.User;
 import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
+import freight.atexproject.enums.Role;
 import freight.atexproject.exceptions.BusinessException;
 import freight.atexproject.exceptions.ResourceNotFoundException;
+import freight.atexproject.mapper.InquiryMapper;
 import freight.atexproject.mapper.RfqMapper;
 import freight.atexproject.repository.RfqRepository;
-import freight.atexproject.repository.RfqSpecification;
 import freight.atexproject.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 @Slf4j
@@ -36,33 +28,48 @@ public class RfqServiceImpl implements RfqService {
 
     private static final DateTimeFormatter REF_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
-    private final RfqRepository rfqRepository;
+    private final RfqRepository  rfqRepository;
     private final UserRepository userRepository;
-    private final RfqMapper rfqMapper;
+    private final RfqMapper      rfqMapper;
+    private final InquiryMapper inquiryMapper;
 
     public RfqServiceImpl(
             RfqRepository rfqRepository,
             UserRepository userRepository,
-            RfqMapper rfqMapper
+            RfqMapper rfqMapper,
+            InquiryMapper inquiryMapper
     ) {
-        this.rfqRepository = rfqRepository;
+        this.rfqRepository  = rfqRepository;
         this.userRepository = userRepository;
-        this.rfqMapper = rfqMapper;
+        this.rfqMapper      = rfqMapper;
+        this.inquiryMapper  = inquiryMapper;
     }
+
+    // -------------------------------------------------------------------------
+    // Create
+    // -------------------------------------------------------------------------
 
     @Override
     @Transactional
     public RfqResponse create(CreateRfqRequest request, String buyerEmail) {
-        User buyer = userRepository.findByEmail(buyerEmail)
-                .orElseThrow(() -> new ResourceNotFoundException("User", "email", buyerEmail));
+        User buyer = loadUser(buyerEmail);
 
-        Rfq rfq = rfqMapper.toEntity(request);
-        rfq.setBuyer(buyer);
-        rfq.setReferenceNumber(generateReferenceNumber());
+        if (buyer.getRole() != Role.BUYER) {
+            throw new BusinessException("Only buyers can create RFQs");
+        }
 
-        attachItems(rfq, request.items().stream()
-                .map(rfqMapper::toItemEntity)
-                .toList());
+        Rfq rfq = Rfq.builder()
+                .referenceNumber(generateReferenceNumber())
+                .buyer(buyer)
+                .title(request.title())
+                .description(request.description())
+                .priority(request.priority())
+                .productName(request.productName())
+                .productCategory(request.productCategory())
+                .productSpecifications(request.productSpecifications())
+                .form(inquiryMapper.toFormEntity(request.form()))
+                .status(RfqStatus.DRAFT)
+                .build();
 
         Rfq saved = rfqRepository.save(rfq);
         log.info("RFQ created: {} by buyer: {}", saved.getReferenceNumber(), buyerEmail);
@@ -70,53 +77,17 @@ public class RfqServiceImpl implements RfqService {
         return rfqMapper.toResponse(saved);
     }
 
+    // -------------------------------------------------------------------------
+    // Read
+    // -------------------------------------------------------------------------
+
     @Override
     @Transactional(readOnly = true)
     public RfqResponse findById(UUID id) {
-
-        // 1. Récupération RFQ
-        Rfq rfq = rfqRepository.findById(id)
+        return rfqRepository.findById(id)
+                .map(rfqMapper::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", id));
-
-        // 2. Utilisateur connecté
-        String currentUser = SecurityContextHolder.getContext()
-                .getAuthentication()
-                .getName();
-
-        // 3. Rôles
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-
-        boolean isAdmin = auth.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-
-        boolean isSupplier = auth.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_SUPPLIER"));
-
-        boolean isOwner = rfq.getBuyer().getEmail().equals(currentUser);
-
-        // 4. RULE: DRAFT RFQ visible uniquement owner + admin
-        if (rfq.getStatus() == RfqStatus.DRAFT) {
-            if (!isOwner && !isAdmin) {
-                throw new AccessDeniedException("RFQ not accessible");
-            }
-        }
-
-        // 5. RULE: (optionnel mais recommandé) SUPPLIER restriction fine
-        if (isSupplier && rfq.getStatus() == RfqStatus.DRAFT) {
-            throw new AccessDeniedException("RFQ not published yet");
-        }
-
-        // 6. Mapping
-        return rfqMapper.toResponse(rfq);
     }
-
-//    @Override
-//    @Transactional(readOnly = true)
-//    public RfqResponse findById(UUID id) {
-//        return rfqRepository.findById(id)
-//                .map(rfqMapper::toResponse)
-//                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", id));
-//    }
 
     @Override
     @Transactional(readOnly = true)
@@ -129,172 +100,224 @@ public class RfqServiceImpl implements RfqService {
     @Override
     @Transactional(readOnly = true)
     public Page<RfqSummaryResponse> findAllForAdmin(
-            RfqStatus status,
-            RfqPriority priority,
-            UUID buyerId,
-            String search,
-            LocalDateTime deadlineBefore,
-            Pageable pageable
+            RfqStatus status, RfqPriority priority, UUID buyerId, String search, Pageable pageable
     ) {
-        // ✅ Nouveau
-        return rfqRepository.findAll(
-                RfqSpecification.forAdmin(status, priority, buyerId, search, deadlineBefore),
-                pageable
-        ).map(rfqMapper::toSummaryResponse);
+        return rfqRepository.findAllWithFilters(status, priority, buyerId, search, pageable)
+                .map(rfqMapper::toSummaryResponse);
     }
-
 
     @Override
     @Transactional(readOnly = true)
     public Page<RfqSummaryResponse> findAllForBuyer(
-            String buyerEmail,
-            RfqStatus status,
-            RfqPriority priority,
-            String search,
-            Pageable pageable
+            String buyerEmail, RfqStatus status, RfqPriority priority, String search, Pageable pageable
     ) {
-        User buyer = userRepository.findByEmail(buyerEmail)
-                .orElseThrow(() -> new ResourceNotFoundException("User", "email", buyerEmail));
-
-        // ❌ Ancien
-        // return rfqRepository.findByBuyerWithFilters(buyer.getId(), status, priority, search, pageable)
-        //         .map(rfqMapper::toSummaryResponse);
-
-        // ✅ Nouveau
-        return rfqRepository.findAll(
-                RfqSpecification.forBuyer(buyer.getId(), status, priority, search),
-                pageable
-        ).map(rfqMapper::toSummaryResponse);
+        User buyer = loadUser(buyerEmail);
+        return rfqRepository.findByBuyerWithFilters(buyer.getId(), status, priority, search, pageable)
+                .map(rfqMapper::toSummaryResponse);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<RfqSummaryResponse> findPublished(Pageable pageable) {
+        return rfqRepository.findAllWithFilters(RfqStatus.PUBLISHED, null, null, null, pageable)
+                .map(rfqMapper::toSummaryResponse);
+    }
+
+    // -------------------------------------------------------------------------
+    // Buyer state transitions
+    // -------------------------------------------------------------------------
+
     @Override
     @Transactional
     public RfqResponse update(UUID id, UpdateRfqRequest request, String buyerEmail) {
-        Rfq rfq = findRfqOwnedByBuyer(id, buyerEmail);
+        Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
 
-        if (rfq.getStatus() != RfqStatus.DRAFT) {
-            throw new BusinessException("Only DRAFT RFQs can be updated. Current status: " + rfq.getStatus());
+        if (rfq.getStatus() != RfqStatus.DRAFT && rfq.getStatus() != RfqStatus.REJECTED) {
+            throw new BusinessException(
+                    "Only DRAFT or REJECTED RFQs can be updated. Current status: " + rfq.getStatus()
+            );
         }
 
-        rfqMapper.updateEntityFromRequest(rfq, request);
+        if (request.title() != null)                  rfq.setTitle(request.title());
+        if (request.description() != null)             rfq.setDescription(request.description());
+        if (request.priority() != null)                 rfq.setPriority(request.priority());
+        if (request.productName() != null)              rfq.setProductName(request.productName());
+        if (request.productCategory() != null)          rfq.setProductCategory(request.productCategory());
+        if (request.productSpecifications() != null)    rfq.setProductSpecifications(request.productSpecifications());
+        if (request.form() != null)                      rfq.setForm(inquiryMapper.toFormEntity(request.form()));
 
-        if (request.items() != null && !request.items().isEmpty()) {
-            rfq.getItems().clear();
-            attachItems(rfq, request.items().stream()
-                    .map(rfqMapper::toItemEntity)
-                    .toList());
+        if (rfq.getStatus() == RfqStatus.REJECTED) {
+            rfq.setStatus(RfqStatus.DRAFT);
+            rfq.setRejectionReason(null);
         }
 
-        Rfq updated = rfqRepository.save(rfq);
-        log.info("RFQ updated: {}", updated.getReferenceNumber());
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ updated: {}", saved.getReferenceNumber());
 
-        return rfqMapper.toResponse(updated);
+        return rfqMapper.toResponse(saved);
     }
 
     @Override
     @Transactional
-    public RfqResponse publish(UUID id, String buyerEmail) {
-        Rfq rfq = findRfqOwnedByBuyer(id, buyerEmail);
+    public RfqResponse submit(UUID id, String buyerEmail) {
+        Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
 
         if (rfq.getStatus() != RfqStatus.DRAFT) {
-            throw new BusinessException("Only DRAFT RFQs can be published. Current status: " + rfq.getStatus());
+            throw new BusinessException(
+                    "Only DRAFT RFQs can be submitted. Current status: " + rfq.getStatus()
+            );
         }
 
-        if (rfq.getItems().isEmpty()) {
-            throw new BusinessException("Cannot publish an RFQ with no items");
-        }
+        rfq.setStatus(RfqStatus.SUBMITTED);
 
-        if (rfq.getSubmissionDeadline().isBefore(LocalDateTime.now())) {
-            throw new BusinessException("Cannot publish an RFQ with a past submission deadline");
-        }
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ submitted: {}", saved.getReferenceNumber());
 
-        rfq.setStatus(RfqStatus.PUBLISHED);
-        rfq.setPublishedAt(LocalDateTime.now());
-
-        Rfq published = rfqRepository.save(rfq);
-        log.info("RFQ published: {}", published.getReferenceNumber());
-
-        return rfqMapper.toResponse(published);
-    }
-
-    @Override
-    @Transactional
-    public RfqResponse close(UUID id, String buyerEmail) {
-        Rfq rfq = findRfqOwnedByBuyer(id, buyerEmail);
-
-        if (rfq.getStatus() != RfqStatus.PUBLISHED && rfq.getStatus() != RfqStatus.UNDER_REVIEW) {
-            throw new BusinessException("Only PUBLISHED or UNDER_REVIEW RFQs can be closed. Current status: " + rfq.getStatus());
-        }
-
-        rfq.setStatus(RfqStatus.CLOSED);
-        rfq.setClosedAt(LocalDateTime.now());
-
-        Rfq closed = rfqRepository.save(rfq);
-        log.info("RFQ closed: {}", closed.getReferenceNumber());
-
-        return rfqMapper.toResponse(closed);
+        return rfqMapper.toResponse(saved);
     }
 
     @Override
     @Transactional
     public RfqResponse cancel(UUID id, String buyerEmail) {
-        Rfq rfq = findRfqOwnedByBuyer(id, buyerEmail);
+        Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
 
-        if (rfq.getStatus() == RfqStatus.AWARDED || rfq.getStatus() == RfqStatus.CANCELLED) {
+        if (rfq.getStatus() == RfqStatus.AWARDED
+                || rfq.getStatus() == RfqStatus.CLOSED
+                || rfq.getStatus() == RfqStatus.CANCELLED) {
             throw new BusinessException("Cannot cancel an RFQ with status: " + rfq.getStatus());
         }
 
         rfq.setStatus(RfqStatus.CANCELLED);
         rfq.setClosedAt(LocalDateTime.now());
 
-        Rfq cancelled = rfqRepository.save(rfq);
-        log.info("RFQ cancelled: {}", cancelled.getReferenceNumber());
+        return rfqMapper.toResponse(rfqRepository.save(rfq));
+    }
 
-        return rfqMapper.toResponse(cancelled);
+    // -------------------------------------------------------------------------
+    // Admin state transitions
+    // -------------------------------------------------------------------------
+
+    @Override
+    @Transactional
+    public RfqResponse validate(UUID id, ValidateRfqRequest request, String adminEmail) {
+        Rfq rfq = loadRfq(id);
+
+        if (rfq.getStatus() != RfqStatus.SUBMITTED && rfq.getStatus() != RfqStatus.UNDER_ADMIN_REVIEW) {
+            throw new BusinessException(
+                    "Only SUBMITTED or UNDER_ADMIN_REVIEW RFQs can be validated. Current status: " + rfq.getStatus()
+            );
+        }
+
+        RfqStatus decision = request.decision();
+
+        if (decision != RfqStatus.APPROVED && decision != RfqStatus.REJECTED) {
+            throw new BusinessException("Decision must be APPROVED or REJECTED");
+        }
+
+        if (decision == RfqStatus.REJECTED
+                && (request.rejectionReason() == null || request.rejectionReason().isBlank())) {
+            throw new BusinessException("Rejection reason is required when rejecting an RFQ");
+        }
+
+        User admin = loadUser(adminEmail);
+
+        rfq.setStatus(decision);
+        rfq.setValidatedBy(admin);
+        rfq.setValidatedAt(LocalDateTime.now());
+        rfq.setRejectionReason(request.rejectionReason());
+        rfq.setAdminNotes(request.adminNotes());
+
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ {} {} by admin {}", rfq.getReferenceNumber(), decision, adminEmail);
+
+        return rfqMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public RfqResponse publish(UUID id, String adminEmail) {
+        Rfq rfq = loadRfq(id);
+
+        if (rfq.getStatus() != RfqStatus.APPROVED) {
+            throw new BusinessException(
+                    "Only APPROVED RFQs can be published. Current status: " + rfq.getStatus()
+            );
+        }
+
+        rfq.setStatus(RfqStatus.PUBLISHED);
+        rfq.setPublishedAt(LocalDateTime.now());
+
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ {} published by admin {}", rfq.getReferenceNumber(), adminEmail);
+
+        return rfqMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public RfqResponse award(UUID id, String buyerEmail) {
+        Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
+
+        if (rfq.getStatus() != RfqStatus.PUBLISHED) {
+            throw new BusinessException(
+                    "Only PUBLISHED RFQs can be awarded. Current status: " + rfq.getStatus()
+            );
+        }
+
+        rfq.setStatus(RfqStatus.AWARDED);
+        rfq.setAwardedAt(LocalDateTime.now());
+
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ {} awarded by buyer {}", rfq.getReferenceNumber(), buyerEmail);
+
+        return rfqMapper.toResponse(saved);
     }
 
     @Override
     @Transactional
     public void delete(UUID id, String buyerEmail) {
-        Rfq rfq = findRfqOwnedByBuyer(id, buyerEmail);
+        Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
 
-        if (rfq.getStatus() != RfqStatus.DRAFT) {
-            throw new BusinessException("Only DRAFT RFQs can be deleted. Current status: " + rfq.getStatus());
+        if (rfq.getStatus() != RfqStatus.DRAFT && rfq.getStatus() != RfqStatus.REJECTED) {
+            throw new BusinessException(
+                    "Only DRAFT or REJECTED RFQs can be deleted. Current status: " + rfq.getStatus()
+            );
         }
 
         rfqRepository.delete(rfq);
         log.info("RFQ deleted: {}", rfq.getReferenceNumber());
     }
 
-    // --- Private helpers ---
+    // -------------------------------------------------------------------------
+    // Private helpers
+    // -------------------------------------------------------------------------
 
-    private Rfq findRfqOwnedByBuyer(UUID rfqId, String buyerEmail) {
-        Rfq rfq = rfqRepository.findById(rfqId)
-                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", rfqId));
+    private Rfq loadRfq(UUID id) {
+        return rfqRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", id));
+    }
 
+    private Rfq loadRfqOwnedByBuyer(UUID id, String buyerEmail) {
+        Rfq rfq = loadRfq(id);
         if (!rfq.getBuyer().getEmail().equals(buyerEmail)) {
-            throw new BusinessException("Access denied: RFQ does not belong to the current user");
+            throw new BusinessException("Access denied: RFQ does not belong to the current buyer");
         }
-
         return rfq;
     }
 
-    private void attachItems(Rfq rfq, List<RfqItem> items) {
-        AtomicInteger counter = new AtomicInteger(1);
-        items.forEach(item -> {
-            item.setItemNumber(counter.getAndIncrement());
-            rfq.addItem(item);
-        });
+    private User loadUser(String email) {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
     }
 
     private String generateReferenceNumber() {
-        String datePart = LocalDateTime.now().format(REF_DATE_FORMAT);
+        String datePart   = LocalDateTime.now().format(REF_DATE_FORMAT);
         String uniquePart = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        String candidate = "RFQ-" + datePart + "-" + uniquePart;
+        String candidate  = "RFQ-" + datePart + "-" + uniquePart;
 
-        // Retry on collision (extremely rare)
         while (rfqRepository.existsByReferenceNumber(candidate)) {
             uniquePart = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            candidate = "RFQ-" + datePart + "-" + uniquePart;
+            candidate  = "RFQ-" + datePart + "-" + uniquePart;
         }
 
         return candidate;

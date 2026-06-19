@@ -8,7 +8,6 @@ import lombok.Builder;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Builder
 public record CreateRfqRequest(
@@ -23,25 +22,18 @@ public record CreateRfqRequest(
         @NotNull(message = "Priority is required")
         RfqPriority priority,
 
-        @NotNull(message = "Submission deadline is required")
-        @Future(message = "Submission deadline must be in the future")
-        LocalDateTime submissionDeadline,
+        // Manually entered product (does not exist in catalog)
+        @NotBlank(message = "Product name is required")
+        @Size(max = 255, message = "Product name must not exceed 255 characters")
+        String productName,
 
-        @DecimalMin(value = "0.00", message = "Budget must be non-negative")
-        @Digits(integer = 17, fraction = 2, message = "Budget format is invalid")
-        BigDecimal budget,
+        @Size(max = 100, message = "Product category must not exceed 100 characters")
+        String productCategory,
 
-        @Size(max = 10, message = "Currency code must not exceed 10 characters")
-        String currency,
+        @Size(max = 5000, message = "Product specifications must not exceed 5000 characters")
+        String productSpecifications,
 
-        @Size(max = 255, message = "Delivery location must not exceed 255 characters")
-        String deliveryLocation,
-
-        @Size(max = 10000, message = "Terms and conditions must not exceed 10000 characters")
-        String termsAndConditions,
-
-        @NotEmpty(message = "At least one item is required")
-        @Size(max = 500, message = "Cannot exceed 500 items per RFQ")
+        @NotNull(message = "Quotation request form is required")
         @Valid
-        List<RfqItemRequest> items
+        QuotationRequestFormDto form
 ) {}

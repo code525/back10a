@@ -2,8 +2,11 @@ package freight.atexproject.enums;
 
 public enum RfqStatus {
     DRAFT,
+    SUBMITTED,
+    UNDER_ADMIN_REVIEW,
+    APPROVED,
+    REJECTED,
     PUBLISHED,
-    UNDER_REVIEW,
     AWARDED,
     CLOSED,
     CANCELLED
