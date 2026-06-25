@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -135,14 +136,17 @@ public class QuotationServiceImpl implements QuotationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", inquiryId));
 
         User requester = loadUser(requesterEmail);
-        boolean isOwner = inquiry.getBuyer().getId().equals(requester.getId());
         boolean isAdmin = requester.getRole() == Role.ADMIN;
+        boolean isOwner = inquiry.getBuyer().getId().equals(requester.getId());
 
         if (!isOwner && !isAdmin) {
             throw new BusinessException("Access denied: inquiry does not belong to the current user");
         }
 
-        return quotationRepository.findByInquiryWithFilters(inquiryId, status, pageable)
+        // Buyers only see SUBMITTED+ quotations, never DRAFTs
+        QuotationStatus effectiveStatus = resolveStatusForBuyer(requester, status);
+
+        return quotationRepository.findByInquiryWithFilters(inquiryId, effectiveStatus, pageable)
                 .map(quotationMapper::toSummaryResponse);
     }
 
@@ -155,14 +159,17 @@ public class QuotationServiceImpl implements QuotationService {
                 .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", rfqId));
 
         User requester = loadUser(requesterEmail);
-        boolean isOwner = rfq.getBuyer().getId().equals(requester.getId());
         boolean isAdmin = requester.getRole() == Role.ADMIN;
+        boolean isOwner = rfq.getBuyer().getId().equals(requester.getId());
 
         if (!isOwner && !isAdmin) {
             throw new BusinessException("Access denied: RFQ does not belong to the current user");
         }
 
-        return quotationRepository.findByRfqWithFilters(rfqId, status, pageable)
+        // Buyers only see SUBMITTED+ quotations, never DRAFTs
+        QuotationStatus effectiveStatus = resolveStatusForBuyer(requester, status);
+
+        return quotationRepository.findByRfqWithFilters(rfqId, effectiveStatus, pageable)
                 .map(quotationMapper::toSummaryResponse);
     }
 
@@ -239,10 +246,9 @@ public class QuotationServiceImpl implements QuotationService {
     public QuotationResponse withdraw(UUID id, String supplierEmail) {
         Quotation quotation = loadQuotationOwnedBySupplier(id, supplierEmail);
 
-        if (quotation.getStatus() != QuotationStatus.SUBMITTED
-                && quotation.getStatus() != QuotationStatus.UNDER_REVIEW) {
+        if (quotation.getStatus() != QuotationStatus.SUBMITTED) {
             throw new BusinessException(
-                    "Only SUBMITTED or UNDER_REVIEW quotations can be withdrawn. Current status: " + quotation.getStatus()
+                    "Only SUBMITTED quotations can be withdrawn. Current status: " + quotation.getStatus()
             );
         }
 
@@ -254,22 +260,20 @@ public class QuotationServiceImpl implements QuotationService {
         return quotationMapper.toResponse(withdrawn);
     }
 
+
     @Override
     @Transactional
     public QuotationResponse review(UUID id, ReviewQuotationRequest request, String buyerEmail) {
         Quotation quotation = loadQuotation(id);
         User buyer = loadUser(buyerEmail);
 
-        boolean isOwner = isParentOwnedByBuyer(quotation, buyer);
-
-        if (!isOwner) {
+        if (!isParentOwnedByBuyer(quotation, buyer)) {
             throw new BusinessException("Only the buyer who owns the inquiry/RFQ can review quotations");
         }
 
-        if (quotation.getStatus() != QuotationStatus.SUBMITTED
-                && quotation.getStatus() != QuotationStatus.UNDER_REVIEW) {
+        if (quotation.getStatus() != QuotationStatus.SUBMITTED) {
             throw new BusinessException(
-                    "Only SUBMITTED or UNDER_REVIEW quotations can be reviewed. Current status: " + quotation.getStatus()
+                    "Only SUBMITTED quotations can be reviewed. Current status: " + quotation.getStatus()
             );
         }
 
@@ -295,12 +299,26 @@ public class QuotationServiceImpl implements QuotationService {
         Quotation reviewed = quotationRepository.save(quotation);
         log.info("Quotation {} {} by {}", reviewed.getReferenceNumber(), decision, buyerEmail);
 
-        // Awarding: when accepted, close the parent and auto-reject sibling quotations
         if (decision == QuotationStatus.ACCEPTED) {
             awardParent(reviewed);
         }
 
         return quotationMapper.toResponse(reviewed);
+    }
+
+    @Override
+    @Transactional
+    public void delete(UUID id, String supplierEmail) {
+        Quotation quotation = loadQuotationOwnedBySupplier(id, supplierEmail);
+
+        if (quotation.getStatus() != QuotationStatus.DRAFT) {
+            throw new BusinessException(
+                    "Only DRAFT quotations can be deleted. Current status: " + quotation.getStatus()
+            );
+        }
+
+        quotationRepository.delete(quotation);
+        log.info("Quotation deleted: {} by supplier: {}", quotation.getReferenceNumber(), supplierEmail);
     }
 
     // -------------------------------------------------------------------------
@@ -312,43 +330,34 @@ public class QuotationServiceImpl implements QuotationService {
             Inquiry inquiry = accepted.getInquiry();
             inquiry.setStatus(InquiryStatus.AWARDED);
             inquiry.setAwardedAt(LocalDateTime.now());
-            inquiry.setClosedAt(LocalDateTime.now());
-            inquiry.setStatus(InquiryStatus.CLOSED);
             inquiryRepository.save(inquiry);
 
             rejectSiblingQuotations(quotationRepository.findByInquiryWithFilters(
-                    inquiry.getId(), QuotationStatus.SUBMITTED, org.springframework.data.domain.Pageable.unpaged()
-            ), accepted.getId());
-            rejectSiblingQuotations(quotationRepository.findByInquiryWithFilters(
-                    inquiry.getId(), QuotationStatus.UNDER_REVIEW, org.springframework.data.domain.Pageable.unpaged()
+                    inquiry.getId(), QuotationStatus.SUBMITTED, Pageable.unpaged()
             ), accepted.getId());
 
         } else if (accepted.getRfq() != null) {
             Rfq rfq = accepted.getRfq();
             rfq.setStatus(RfqStatus.AWARDED);
             rfq.setAwardedAt(LocalDateTime.now());
-            rfq.setClosedAt(LocalDateTime.now());
-            rfq.setStatus(RfqStatus.CLOSED);
             rfqRepository.save(rfq);
 
             rejectSiblingQuotations(quotationRepository.findByRfqWithFilters(
-                    rfq.getId(), QuotationStatus.SUBMITTED, org.springframework.data.domain.Pageable.unpaged()
-            ), accepted.getId());
-            rejectSiblingQuotations(quotationRepository.findByRfqWithFilters(
-                    rfq.getId(), QuotationStatus.UNDER_REVIEW, org.springframework.data.domain.Pageable.unpaged()
+                    rfq.getId(), QuotationStatus.SUBMITTED, Pageable.unpaged()
             ), accepted.getId());
         }
     }
 
     private void rejectSiblingQuotations(Page<Quotation> siblings, UUID acceptedId) {
-        siblings.getContent().stream()
+        List<Quotation> toReject = siblings.getContent().stream()
                 .filter(q -> !q.getId().equals(acceptedId))
-                .forEach(q -> {
+                .peek(q -> {
                     q.setStatus(QuotationStatus.REJECTED);
                     q.setRejectionReason("Another supplier was awarded for this request");
                     q.setReviewedAt(LocalDateTime.now());
-                    quotationRepository.save(q);
-                });
+                })
+                .toList();
+        quotationRepository.saveAll(toReject);
     }
 
     private boolean isParentOwnedByBuyer(Quotation quotation, User buyer) {
@@ -380,13 +389,29 @@ public class QuotationServiceImpl implements QuotationService {
     }
 
     private void assertCanView(Quotation quotation, User requester) {
+
         boolean isAdmin = requester.getRole() == Role.ADMIN;
         boolean isOwner = quotation.getSupplier().getId().equals(requester.getId());
-        boolean isBuyer = requester.getRole() == Role.BUYER && isParentOwnedByBuyer(quotation, requester);
 
-        if (!isAdmin && !isOwner && !isBuyer) {
-            throw new BusinessException("Access denied: you are not authorized to view this quotation");
+        if (isAdmin || isOwner) {
+            return;
         }
+
+        if (requester.getRole() == Role.BUYER
+                && isParentOwnedByBuyer(quotation, requester)) {
+
+            if (quotation.getStatus() == QuotationStatus.DRAFT) {
+                throw new BusinessException(
+                        "Draft quotations are not visible to buyers"
+                );
+            }
+
+            return;
+        }
+
+        throw new BusinessException(
+                "Access denied: you are not authorized to view this quotation"
+        );
     }
 
     private String generateReferenceNumber() {
@@ -401,4 +426,23 @@ public class QuotationServiceImpl implements QuotationService {
 
         return candidate;
     }
+    /**
+     * Buyers must never see DRAFT quotations.
+     * - If the buyer requests no filter (null) → exclude DRAFTs by defaulting to SUBMITTED.
+     * - If the buyer explicitly requests DRAFT → reject with a clear error.
+     * - Admins and suppliers are unaffected.
+     */
+    private QuotationStatus resolveStatusForBuyer(User requester, QuotationStatus requestedStatus) {
+        if (requester.getRole() != Role.BUYER) {
+            return requestedStatus; // admin/supplier: aucune restriction
+        }
+        if (requestedStatus == QuotationStatus.DRAFT) {
+            throw new BusinessException("Buyers cannot filter quotations by DRAFT status");
+        }
+        // Buyer sans filtre → on force SUBMITTED pour exclure les DRAFTs
+        // Buyer avec un filtre valide (SUBMITTED, APPROVED, REJECTED, WITHDRAWN) → on laisse passer
+        return requestedStatus != null ? requestedStatus : QuotationStatus.SUBMITTED;
+    }
+
+
 }

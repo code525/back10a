@@ -96,8 +96,8 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     @Transactional
-    public ProductResponse update(UUID id, UpdateProductRequest request, String supplierEmail) {
-        Product product = loadProductOwnedBySupplier(id, supplierEmail);
+    public ProductResponse update(UUID id, UpdateProductRequest request, String userEmail) {
+        Product product = loadProductForModification(id, userEmail);
 
         if (product.getStatus() != ProductStatus.PENDING_VALIDATION
                 && product.getStatus() != ProductStatus.REJECTED) {
@@ -109,7 +109,6 @@ public class ProductServiceImpl implements ProductService {
 
         productMapper.updateEntityFromRequest(product, request);
 
-        // Reset to pending after update so admin re-validates
         if (product.getStatus() == ProductStatus.REJECTED) {
             product.setStatus(ProductStatus.PENDING_VALIDATION);
             product.setRejectionReason(null);
@@ -164,8 +163,8 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     @Transactional
-    public void delete(UUID id, String supplierEmail) {
-        Product product = loadProductOwnedBySupplier(id, supplierEmail);
+    public void delete(UUID id, String userEmail) {
+        Product product = loadProductForModification(id, userEmail);
 
         if (product.getStatus() != ProductStatus.PENDING_VALIDATION
                 && product.getStatus() != ProductStatus.REJECTED) {
@@ -176,18 +175,24 @@ public class ProductServiceImpl implements ProductService {
         }
 
         productRepository.delete(product);
-        log.info("Product deleted: {} by supplier: {}", product.getName(), supplierEmail);
+        log.info("Product deleted: {} by: {}", product.getName(), userEmail);
     }
 
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
 
-    private Product loadProductOwnedBySupplier(UUID id, String supplierEmail) {
+    private Product loadProductForModification(UUID id, String userEmail) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product", "id", id));
 
-        if (!product.getSupplier().getEmail().equals(supplierEmail)) {
+        User user = loadUser(userEmail);
+
+        if (user.getRole() == Role.ADMIN) {
+            return product;
+        }
+
+        if (!product.getSupplier().getEmail().equals(userEmail)) {
             throw new BusinessException("Access denied: product does not belong to the current supplier");
         }
 

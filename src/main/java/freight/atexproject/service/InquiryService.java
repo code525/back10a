@@ -40,4 +40,6 @@ public interface InquiryService {
 
     // Buyer: award a supplier (sets status AWARDED then CLOSED)
     InquiryResponse award(UUID id, String buyerEmail);
+
+    void delete(UUID id, String userEmail);
 }

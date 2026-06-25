@@ -106,7 +106,7 @@ public class ProductController {
 
     // Supplier updates own product (PENDING or REJECTED only)
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('SUPPLIER')")
+    @PreAuthorize("hasAnyRole('SUPPLIER', 'ADMIN')")
     public ResponseEntity<ApiResponse<ProductResponse>> update(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateProductRequest request,
@@ -130,7 +130,7 @@ public class ProductController {
 
     // Supplier deletes own product (PENDING or REJECTED only)
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('SUPPLIER')")
+    @PreAuthorize("hasAnyRole('SUPPLIER', 'ADMIN')")
     public ResponseEntity<ApiResponse<Void>> delete(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails

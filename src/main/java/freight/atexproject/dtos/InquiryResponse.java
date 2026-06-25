@@ -1,7 +1,6 @@
 package freight.atexproject.dtos;
 
 import freight.atexproject.enums.InquiryStatus;
-import freight.atexproject.enums.InquiryType;
 import lombok.Builder;
 
 import java.time.LocalDateTime;

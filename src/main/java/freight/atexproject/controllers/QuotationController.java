@@ -164,4 +164,13 @@ public class QuotationController {
         QuotationResponse response = quotationService.review(id, request, userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(response, "Quotation reviewed successfully"));
     }
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('SUPPLIER')")
+    public ResponseEntity<ApiResponse<Void>> delete(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        quotationService.delete(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(null, "Quotation deleted successfully"));
+    }
 }

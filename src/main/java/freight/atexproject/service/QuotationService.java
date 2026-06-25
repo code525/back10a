@@ -31,4 +31,6 @@ public interface QuotationService {
 
     // Buyer accepts or rejects; accepting one auto-rejects siblings and closes the parent
     QuotationResponse review(UUID id, ReviewQuotationRequest request, String buyerEmail);
+
+    void delete(UUID id, String supplierEmail);
 }

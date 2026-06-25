@@ -111,7 +111,7 @@ public class InquiryController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('BUYER')")
+    @PreAuthorize("hasAnyRole('BUYER', 'ADMIN')")
     public ResponseEntity<ApiResponse<InquiryResponse>> update(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateInquiryRequest request,
@@ -122,7 +122,7 @@ public class InquiryController {
     }
 
     @PostMapping("/{id}/submit")
-    @PreAuthorize("hasRole('BUYER')")
+    @PreAuthorize("hasAnyRole('BUYER', 'ADMIN')")
     public ResponseEntity<ApiResponse<InquiryResponse>> submit(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails
@@ -132,7 +132,7 @@ public class InquiryController {
     }
 
     @PostMapping("/{id}/cancel")
-    @PreAuthorize("hasRole('BUYER')")
+    @PreAuthorize("hasAnyRole('BUYER', 'ADMIN')")
     public ResponseEntity<ApiResponse<InquiryResponse>> cancel(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails
@@ -163,12 +163,21 @@ public class InquiryController {
     }
 
     @PostMapping("/{id}/award")
-    @PreAuthorize("hasRole('BUYER')")
+    @PreAuthorize("hasAnyRole('BUYER', 'ADMIN')")
     public ResponseEntity<ApiResponse<InquiryResponse>> award(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
         InquiryResponse response = inquiryService.award(id, userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(response, "Supplier awarded successfully"));
+    }
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('BUYER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<Void>> delete(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        inquiryService.delete(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(null, "Inquiry deleted successfully"));
     }
 }

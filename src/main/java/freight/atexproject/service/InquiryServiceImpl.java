@@ -134,8 +134,8 @@ public class InquiryServiceImpl implements InquiryService {
 
     @Override
     @Transactional
-    public InquiryResponse update(UUID id, UpdateInquiryRequest request, String buyerEmail) {
-        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+    public InquiryResponse update(UUID id, UpdateInquiryRequest request, String userEmail) {
+        Inquiry inquiry = loadInquiryForModification(id, userEmail);
 
         if (inquiry.getStatus() != InquiryStatus.DRAFT
                 && inquiry.getStatus() != InquiryStatus.REJECTED) {
@@ -148,7 +148,6 @@ public class InquiryServiceImpl implements InquiryService {
         if (request.description() != null) inquiry.setDescription(request.description());
         if (request.form() != null)        inquiry.setForm(inquiryMapper.toFormEntity(request.form()));
 
-        // Reset to DRAFT after updating a rejected inquiry
         if (inquiry.getStatus() == InquiryStatus.REJECTED) {
             inquiry.setStatus(InquiryStatus.DRAFT);
             inquiry.setRejectionReason(null);
@@ -161,7 +160,7 @@ public class InquiryServiceImpl implements InquiryService {
     @Override
     @Transactional
     public InquiryResponse submit(UUID id, String buyerEmail) {
-        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+        Inquiry inquiry = loadInquiryForModification(id, buyerEmail);
 
         if (inquiry.getStatus() != InquiryStatus.DRAFT) {
             throw new BusinessException(
@@ -179,8 +178,8 @@ public class InquiryServiceImpl implements InquiryService {
 
     @Override
     @Transactional
-    public InquiryResponse cancel(UUID id, String buyerEmail) {
-        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+    public InquiryResponse cancel(UUID id, String userEmail) {
+        Inquiry inquiry = loadInquiryForModification(id, userEmail);
 
         if (inquiry.getStatus() == InquiryStatus.AWARDED
                 || inquiry.getStatus() == InquiryStatus.CLOSED
@@ -259,8 +258,8 @@ public class InquiryServiceImpl implements InquiryService {
 
     @Override
     @Transactional
-    public InquiryResponse award(UUID id, String buyerEmail) {
-        Inquiry inquiry = loadInquiryOwnedByBuyer(id, buyerEmail);
+    public InquiryResponse award(UUID id, String userEmail) {
+        Inquiry inquiry = loadInquiryForModification(id, userEmail);
 
         if (inquiry.getStatus() != InquiryStatus.FORWARDED_TO_SUPPLIERS) {
             throw new BusinessException(
@@ -273,9 +272,27 @@ public class InquiryServiceImpl implements InquiryService {
         inquiry.setAwardedAt(LocalDateTime.now());
 
         Inquiry saved = inquiryRepository.save(inquiry);
-        log.info("Inquiry {} awarded by buyer {}", inquiry.getReferenceNumber(), buyerEmail);
+        log.info("Inquiry {} awarded by {}", inquiry.getReferenceNumber(), userEmail);
 
         return inquiryMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void delete(UUID id, String userEmail) {
+        Inquiry inquiry = loadInquiryForModification(id, userEmail);
+
+        if (inquiry.getStatus() != InquiryStatus.DRAFT
+                && inquiry.getStatus() != InquiryStatus.REJECTED
+                && inquiry.getStatus() != InquiryStatus.CANCELLED) {
+            throw new BusinessException(
+                    "Only DRAFT, REJECTED or CANCELLED inquiries can be deleted. Current status: "
+                            + inquiry.getStatus()
+            );
+        }
+
+        inquiryRepository.delete(inquiry);
+        log.info("Inquiry {} deleted by {}", inquiry.getReferenceNumber(), userEmail);
     }
 
     // -------------------------------------------------------------------------
@@ -287,11 +304,18 @@ public class InquiryServiceImpl implements InquiryService {
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
     }
 
-    private Inquiry loadInquiryOwnedByBuyer(UUID id, String buyerEmail) {
+    private Inquiry loadInquiryForModification(UUID id, String userEmail) {
         Inquiry inquiry = loadInquiry(id);
-        if (!inquiry.getBuyer().getEmail().equals(buyerEmail)) {
+        User user = loadUser(userEmail);
+
+        if (user.getRole() == Role.ADMIN) {
+            return inquiry;
+        }
+
+        if (!inquiry.getBuyer().getEmail().equals(userEmail)) {
             throw new BusinessException("Access denied: inquiry does not belong to the current buyer");
         }
+
         return inquiry;
     }
 
