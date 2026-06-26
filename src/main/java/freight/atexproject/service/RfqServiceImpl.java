@@ -11,6 +11,7 @@ import freight.atexproject.exceptions.ResourceNotFoundException;
 import freight.atexproject.mapper.InquiryMapper;
 import freight.atexproject.mapper.RfqMapper;
 import freight.atexproject.repository.RfqRepository;
+import freight.atexproject.repository.RfqSpecification;
 import freight.atexproject.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -83,18 +84,47 @@ public class RfqServiceImpl implements RfqService {
 
     @Override
     @Transactional(readOnly = true)
-    public RfqResponse findById(UUID id) {
-        return rfqRepository.findById(id)
-                .map(rfqMapper::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", id));
+    public RfqResponse findById(UUID id, String callerEmail, String callerRole) {
+        Rfq rfq = loadRfq(id);
+
+        if (callerRole.equals("ROLE_ADMIN")) return rfqMapper.toResponse(rfq);
+
+        if (callerRole.equals("ROLE_BUYER")) {
+            if (!rfq.getBuyer().getEmail().equals(callerEmail))
+                throw new BusinessException("Access denied: RFQ does not belong to you");
+            return rfqMapper.toResponse(rfq);
+        }
+
+        if (callerRole.equals("ROLE_SUPPLIER")) {
+            if (rfq.getStatus() != RfqStatus.PUBLISHED)
+                throw new BusinessException("Access denied: RFQ is not published");
+            return rfqMapper.toResponse(rfq);
+        }
+
+        throw new BusinessException("Access denied");
     }
 
     @Override
     @Transactional(readOnly = true)
-    public RfqResponse findByReferenceNumber(String referenceNumber) {
-        return rfqRepository.findByReferenceNumber(referenceNumber)
-                .map(rfqMapper::toResponse)
+    public RfqResponse findByReferenceNumber(String referenceNumber, String callerEmail, String callerRole) {
+        Rfq rfq = rfqRepository.findByReferenceNumber(referenceNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("RFQ", "referenceNumber", referenceNumber));
+
+        if (callerRole.equals("ROLE_ADMIN")) return rfqMapper.toResponse(rfq);
+
+        if (callerRole.equals("ROLE_BUYER")) {
+            if (!rfq.getBuyer().getEmail().equals(callerEmail))
+                throw new BusinessException("Access denied: RFQ does not belong to you");
+            return rfqMapper.toResponse(rfq);
+        }
+
+        if (callerRole.equals("ROLE_SUPPLIER")) {
+            if (rfq.getStatus() != RfqStatus.PUBLISHED)
+                throw new BusinessException("Access denied: RFQ is not published");
+            return rfqMapper.toResponse(rfq);
+        }
+
+        throw new BusinessException("Access denied");
     }
 
     @Override
@@ -102,8 +132,10 @@ public class RfqServiceImpl implements RfqService {
     public Page<RfqSummaryResponse> findAllForAdmin(
             RfqStatus status, RfqPriority priority, UUID buyerId, String search, Pageable pageable
     ) {
-        return rfqRepository.findAllWithFilters(status, priority, buyerId, search, pageable)
-                .map(rfqMapper::toSummaryResponse);
+        return rfqRepository.findAll(
+                RfqSpecification.forAdmin(status, priority, buyerId, search, null),
+                pageable
+        ).map(rfqMapper::toSummaryResponse);
     }
 
     @Override
@@ -112,15 +144,19 @@ public class RfqServiceImpl implements RfqService {
             String buyerEmail, RfqStatus status, RfqPriority priority, String search, Pageable pageable
     ) {
         User buyer = loadUser(buyerEmail);
-        return rfqRepository.findByBuyerWithFilters(buyer.getId(), status, priority, search, pageable)
-                .map(rfqMapper::toSummaryResponse);
+        return rfqRepository.findAll(
+                RfqSpecification.forBuyer(buyer.getId(), status, priority, search),
+                pageable
+        ).map(rfqMapper::toSummaryResponse);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<RfqSummaryResponse> findPublished(Pageable pageable) {
-        return rfqRepository.findAllWithFilters(RfqStatus.PUBLISHED, null, null, null, pageable)
-                .map(rfqMapper::toSummaryResponse);
+        return rfqRepository.findAll(
+                RfqSpecification.forAdmin(RfqStatus.PUBLISHED, null, null, null, null),
+                pageable
+        ).map(rfqMapper::toSummaryResponse);
     }
 
     // -------------------------------------------------------------------------

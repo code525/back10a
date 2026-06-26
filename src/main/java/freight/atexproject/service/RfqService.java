@@ -13,9 +13,9 @@ public interface RfqService {
 
     RfqResponse create(CreateRfqRequest request, String buyerEmail);
 
-    RfqResponse findById(UUID id);
+    RfqResponse findById(UUID id, String callerEmail, String callerRole);
 
-    RfqResponse findByReferenceNumber(String referenceNumber);
+    RfqResponse findByReferenceNumber(String referenceNumber, String callerEmail, String callerRole);
 
     Page<RfqSummaryResponse> findAllForAdmin(
             RfqStatus status, RfqPriority priority, UUID buyerId, String search, Pageable pageable

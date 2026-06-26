@@ -41,17 +41,23 @@ public class RfqController {
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
-    public ResponseEntity<ApiResponse<RfqResponse>> getById(@PathVariable UUID id) {
-        RfqResponse response = rfqService.findById(id);
+    public ResponseEntity<ApiResponse<RfqResponse>> getById(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        String role = userDetails.getAuthorities().iterator().next().getAuthority();
+        RfqResponse response = rfqService.findById(id, userDetails.getUsername(), role);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @GetMapping("/reference/{referenceNumber}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<RfqResponse>> getByReferenceNumber(
-            @PathVariable String referenceNumber
+            @PathVariable String referenceNumber,
+            @AuthenticationPrincipal UserDetails userDetails
     ) {
-        RfqResponse response = rfqService.findByReferenceNumber(referenceNumber);
+        String role = userDetails.getAuthorities().iterator().next().getAuthority();
+        RfqResponse response = rfqService.findByReferenceNumber(referenceNumber, userDetails.getUsername(), role);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

@@ -48,25 +48,24 @@ public final class RfqSpecification {
 
     // ── Specs composées — nouvelle API 3.5.0 ────────────────────────
 
-    /** Pour un buyer spécifique (ex-findByBuyerWithFilters) */
+    /** Pour un buyer spécifique */
     public static Specification<Rfq> forBuyer(
             UUID buyerId, RfqStatus status, RfqPriority priority, String search) {
 
-        // ✅ anyOf() remplace Specification.where().and().and()...
-        return Specification.anyOf(
-                hasBuyer(buyerId),
+        return Specification.allOf(
+                hasBuyer(buyerId),      // toujours non-null ici
                 hasStatus(status),
                 hasPriority(priority),
                 matchesSearch(search)
         );
     }
 
-    /** Pour l'admin — tous les RFQs (ex-findAllWithFilters) */
+    /** Pour l'admin */
     public static Specification<Rfq> forAdmin(
             RfqStatus status, RfqPriority priority,
             UUID buyerId, String search, LocalDateTime deadlineBefore) {
 
-        return Specification.anyOf(
+        return Specification.allOf(
                 hasStatus(status),
                 hasPriority(priority),
                 hasBuyer(buyerId),
