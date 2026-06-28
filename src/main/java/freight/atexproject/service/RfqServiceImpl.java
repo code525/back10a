@@ -3,6 +3,7 @@ package freight.atexproject.service;
 import freight.atexproject.dtos.*;
 import freight.atexproject.entity.Rfq;
 import freight.atexproject.entity.User;
+import freight.atexproject.enums.NotificationType;
 import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
 import freight.atexproject.enums.Role;
@@ -33,17 +34,20 @@ public class RfqServiceImpl implements RfqService {
     private final UserRepository userRepository;
     private final RfqMapper      rfqMapper;
     private final InquiryMapper inquiryMapper;
+    private final NotificationService notificationService;
 
     public RfqServiceImpl(
             RfqRepository rfqRepository,
             UserRepository userRepository,
             RfqMapper rfqMapper,
-            InquiryMapper inquiryMapper
+            InquiryMapper inquiryMapper,
+            NotificationService notificationService
     ) {
         this.rfqRepository  = rfqRepository;
         this.userRepository = userRepository;
         this.rfqMapper      = rfqMapper;
         this.inquiryMapper  = inquiryMapper;
+        this.notificationService = notificationService;
     }
 
     // -------------------------------------------------------------------------
@@ -198,20 +202,26 @@ public class RfqServiceImpl implements RfqService {
     public RfqResponse submit(UUID id, String buyerEmail) {
         Rfq rfq = loadRfqOwnedByBuyer(id, buyerEmail);
 
-        if (rfq.getStatus() != RfqStatus.DRAFT) {
-            throw new BusinessException(
-                    "Only DRAFT RFQs can be submitted. Current status: " + rfq.getStatus()
-            );
-        }
+        if (rfq.getStatus() != RfqStatus.DRAFT)
+            throw new BusinessException("Only DRAFT RFQs can be submitted. Current status: " + rfq.getStatus());
 
         rfq.setStatus(RfqStatus.SUBMITTED);
-
         Rfq saved = rfqRepository.save(rfq);
-        log.info("RFQ submitted: {}", saved.getReferenceNumber());
 
+        // Notifie tous les admins
+        userRepository.findAllByRole(Role.ADMIN).forEach(admin ->
+                notificationService.send(
+                        admin,
+                        NotificationType.RFQ_SUBMITTED,
+                        "Nouveau RFQ soumis : " + saved.getReferenceNumber() + " — en attente de validation.",
+                        saved.getId(),
+                        "RFQ"
+                )
+        );
+
+        log.info("RFQ submitted: {}", saved.getReferenceNumber());
         return rfqMapper.toResponse(saved);
     }
-
     @Override
     @Transactional
     public RfqResponse cancel(UUID id, String buyerEmail) {
@@ -238,25 +248,19 @@ public class RfqServiceImpl implements RfqService {
     public RfqResponse validate(UUID id, ValidateRfqRequest request, String adminEmail) {
         Rfq rfq = loadRfq(id);
 
-        if (rfq.getStatus() != RfqStatus.SUBMITTED && rfq.getStatus() != RfqStatus.UNDER_ADMIN_REVIEW) {
-            throw new BusinessException(
-                    "Only SUBMITTED or UNDER_ADMIN_REVIEW RFQs can be validated. Current status: " + rfq.getStatus()
-            );
-        }
+        if (rfq.getStatus() != RfqStatus.SUBMITTED && rfq.getStatus() != RfqStatus.UNDER_ADMIN_REVIEW)
+            throw new BusinessException("Only SUBMITTED or UNDER_ADMIN_REVIEW RFQs can be validated.");
 
         RfqStatus decision = request.decision();
 
-        if (decision != RfqStatus.APPROVED && decision != RfqStatus.REJECTED) {
+        if (decision != RfqStatus.APPROVED && decision != RfqStatus.REJECTED)
             throw new BusinessException("Decision must be APPROVED or REJECTED");
-        }
 
-        if (decision == RfqStatus.REJECTED
-                && (request.rejectionReason() == null || request.rejectionReason().isBlank())) {
+        if (decision == RfqStatus.REJECTED &&
+                (request.rejectionReason() == null || request.rejectionReason().isBlank()))
             throw new BusinessException("Rejection reason is required when rejecting an RFQ");
-        }
 
         User admin = loadUser(adminEmail);
-
         rfq.setStatus(decision);
         rfq.setValidatedBy(admin);
         rfq.setValidatedAt(LocalDateTime.now());
@@ -264,8 +268,27 @@ public class RfqServiceImpl implements RfqService {
         rfq.setAdminNotes(request.adminNotes());
 
         Rfq saved = rfqRepository.save(rfq);
-        log.info("RFQ {} {} by admin {}", rfq.getReferenceNumber(), decision, adminEmail);
 
+        // Notifie le buyer
+        if (decision == RfqStatus.APPROVED) {
+            notificationService.send(
+                    saved.getBuyer(),
+                    NotificationType.RFQ_VALIDATED,
+                    "Votre RFQ " + saved.getReferenceNumber() + " a été approuvé et sera publié prochainement.",
+                    saved.getId(),
+                    "RFQ"
+            );
+        } else {
+            notificationService.send(
+                    saved.getBuyer(),
+                    NotificationType.RFQ_REJECTED,
+                    "Votre RFQ " + saved.getReferenceNumber() + " a été rejeté. Raison : " + request.rejectionReason(),
+                    saved.getId(),
+                    "RFQ"
+            );
+        }
+
+        log.info("RFQ {} {} by admin {}", rfq.getReferenceNumber(), decision, adminEmail);
         return rfqMapper.toResponse(saved);
     }
 
@@ -274,18 +297,23 @@ public class RfqServiceImpl implements RfqService {
     public RfqResponse publish(UUID id, String adminEmail) {
         Rfq rfq = loadRfq(id);
 
-        if (rfq.getStatus() != RfqStatus.APPROVED) {
-            throw new BusinessException(
-                    "Only APPROVED RFQs can be published. Current status: " + rfq.getStatus()
-            );
-        }
+        if (rfq.getStatus() != RfqStatus.APPROVED)
+            throw new BusinessException("Only APPROVED RFQs can be published. Current status: " + rfq.getStatus());
 
         rfq.setStatus(RfqStatus.PUBLISHED);
         rfq.setPublishedAt(LocalDateTime.now());
-
         Rfq saved = rfqRepository.save(rfq);
-        log.info("RFQ {} published by admin {}", rfq.getReferenceNumber(), adminEmail);
 
+        // Notifie le buyer
+        notificationService.send(
+                saved.getBuyer(),
+                NotificationType.RFQ_PUBLISHED,
+                "Votre RFQ " + saved.getReferenceNumber() + " est maintenant publié et visible par les fournisseurs.",
+                saved.getId(),
+                "RFQ"
+        );
+
+        log.info("RFQ {} published by admin {}", rfq.getReferenceNumber(), adminEmail);
         return rfqMapper.toResponse(saved);
     }
 

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs/lib/stomp.min.js"></script>
+</head>
+<body>
+<script>
+    const TOKEN = "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJhZG1pbkBnbWFpbC5jb20iLCJpYXQiOjE3ODI0OTAzNDcsImV4cCI6MTc4MjU3Njc0N30.Y_TFnjUY738B4MM-HoEHiin7L5Dl3ABr4J5g1qnAWJrNC1FJO_zq3IIfZNO3QF61BR6lcvK_-fSv-VQNxVnTGQ";
+
+    const socket = new SockJS('http://localhost:8080/api/ws');
+    const stompClient = Stomp.over(socket);
+
+    stompClient.connect(
+        { Authorization: "Bearer " + TOKEN },
+        function () {
+            console.log("Connected !");
+            stompClient.subscribe('/user/queue/notifications', function (msg) {
+                console.log("Notification reçue:", JSON.parse(msg.body));
+            });
+        },
+        function (error) {
+            console.error("Connection error:", error);
+        }
+    );
+</script>
+</body>
+</html>
