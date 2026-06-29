@@ -236,7 +236,21 @@ public class RfqServiceImpl implements RfqService {
         rfq.setStatus(RfqStatus.CANCELLED);
         rfq.setClosedAt(LocalDateTime.now());
 
-        return rfqMapper.toResponse(rfqRepository.save(rfq));
+        Rfq saved = rfqRepository.save(rfq);
+
+        // Notifie les admins
+        userRepository.findAllByRole(Role.ADMIN).forEach(admin ->
+                notificationService.send(
+                        admin,
+                        NotificationType.RFQ_REJECTED,
+                        "Le RFQ " + saved.getReferenceNumber() + " a été annulé par le buyer.",
+                        saved.getId(),
+                        "RFQ"
+                )
+        );
+
+        return rfqMapper.toResponse(saved);
+
     }
 
     // -------------------------------------------------------------------------

@@ -32,17 +32,20 @@ public class InquiryServiceImpl implements InquiryService {
     private final ProductRepository  productRepository;
     private final UserRepository     userRepository;
     private final InquiryMapper      inquiryMapper;
+    private final NotificationService notificationService;
 
     public InquiryServiceImpl(
             InquiryRepository inquiryRepository,
             ProductRepository productRepository,
             UserRepository userRepository,
-            InquiryMapper inquiryMapper
+            InquiryMapper inquiryMapper,
+            NotificationService notificationService
     ) {
-        this.inquiryRepository = inquiryRepository;
-        this.productRepository = productRepository;
-        this.userRepository    = userRepository;
-        this.inquiryMapper     = inquiryMapper;
+        this.inquiryRepository   = inquiryRepository;
+        this.productRepository   = productRepository;
+        this.userRepository      = userRepository;
+        this.inquiryMapper       = inquiryMapper;
+        this.notificationService = notificationService;
     }
 
     // -------------------------------------------------------------------------
@@ -171,8 +174,18 @@ public class InquiryServiceImpl implements InquiryService {
         inquiry.setStatus(InquiryStatus.SUBMITTED);
 
         Inquiry saved = inquiryRepository.save(inquiry);
-        log.info("Inquiry submitted: {}", saved.getReferenceNumber());
 
+        userRepository.findAllByRole(Role.ADMIN).forEach(admin ->
+                notificationService.send(
+                        admin,
+                        NotificationType.RFQ_SUBMITTED,
+                        "Nouvelle inquiry soumise : " + saved.getReferenceNumber() + " — en attente de validation.",
+                        saved.getId(),
+                        "INQUIRY"
+                )
+        );
+
+        log.info("Inquiry submitted: {}", saved.getReferenceNumber());
         return inquiryMapper.toResponse(saved);
     }
 
@@ -190,7 +203,30 @@ public class InquiryServiceImpl implements InquiryService {
         inquiry.setStatus(InquiryStatus.CANCELLED);
         inquiry.setClosedAt(LocalDateTime.now());
 
-        return inquiryMapper.toResponse(inquiryRepository.save(inquiry));
+        Inquiry saved = inquiryRepository.save(inquiry);
+
+        User canceller = loadUser(userEmail);
+        if (canceller.getRole() == Role.BUYER) {
+            userRepository.findAllByRole(Role.ADMIN).forEach(admin ->
+                    notificationService.send(
+                            admin,
+                            NotificationType.RFQ_REJECTED,
+                            "L'inquiry " + saved.getReferenceNumber() + " a été annulée par le buyer.",
+                            saved.getId(),
+                            "INQUIRY"
+                    )
+            );
+        } else if (canceller.getRole() == Role.ADMIN) {
+            notificationService.send(
+                    saved.getBuyer(),
+                    NotificationType.RFQ_REJECTED,
+                    "Votre inquiry " + saved.getReferenceNumber() + " a été annulée par un administrateur.",
+                    saved.getId(),
+                    "INQUIRY"
+            );
+        }
+
+        return inquiryMapper.toResponse(saved);
     }
 
     // -------------------------------------------------------------------------
@@ -230,8 +266,26 @@ public class InquiryServiceImpl implements InquiryService {
         inquiry.setAdminNotes(request.adminNotes());
 
         Inquiry saved = inquiryRepository.save(inquiry);
-        log.info("Inquiry {} {} by admin {}", inquiry.getReferenceNumber(), decision, adminEmail);
 
+        if (decision == InquiryStatus.APPROVED) {
+            notificationService.send(
+                    saved.getBuyer(),
+                    NotificationType.RFQ_VALIDATED,
+                    "Votre inquiry " + saved.getReferenceNumber() + " a été approuvée.",
+                    saved.getId(),
+                    "INQUIRY"
+            );
+        } else {
+            notificationService.send(
+                    saved.getBuyer(),
+                    NotificationType.RFQ_REJECTED,
+                    "Votre inquiry " + saved.getReferenceNumber() + " a été rejetée. Raison : " + request.rejectionReason(),
+                    saved.getId(),
+                    "INQUIRY"
+            );
+        }
+
+        log.info("Inquiry {} {} by admin {}", inquiry.getReferenceNumber(), decision, adminEmail);
         return inquiryMapper.toResponse(saved);
     }
 
@@ -251,8 +305,28 @@ public class InquiryServiceImpl implements InquiryService {
         inquiry.setForwardedAt(LocalDateTime.now());
 
         Inquiry saved = inquiryRepository.save(inquiry);
-        log.info("Inquiry {} forwarded to suppliers by admin {}", inquiry.getReferenceNumber(), adminEmail);
 
+// Notifie le buyer
+        notificationService.send(
+                saved.getBuyer(),
+                NotificationType.RFQ_PUBLISHED,
+                "Votre inquiry " + saved.getReferenceNumber() + " a été transmise aux fournisseurs.",
+                saved.getId(),
+                "INQUIRY"
+        );
+
+// Notifie le supplier propriétaire du produit
+        User productSupplier = saved.getProduct().getSupplier();
+        notificationService.send(
+                productSupplier,
+                NotificationType.QUOTATION_RECEIVED,
+                "Une nouvelle inquiry " + saved.getReferenceNumber() + " vous a été transmise pour le produit : "
+                        + saved.getProduct().getName() + ". Vous pouvez soumettre une offre.",
+                saved.getId(),
+                "INQUIRY"
+        );
+
+        log.info("Inquiry {} forwarded to suppliers by admin {}", inquiry.getReferenceNumber(), adminEmail);
         return inquiryMapper.toResponse(saved);
     }
 

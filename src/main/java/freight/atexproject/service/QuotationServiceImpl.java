@@ -3,6 +3,7 @@ package freight.atexproject.service;
 import freight.atexproject.dtos.*;
 import freight.atexproject.entity.*;
 import freight.atexproject.enums.*;
+import freight.atexproject.service.NotificationService;
 import freight.atexproject.exceptions.*;
 import freight.atexproject.mapper.QuotationMapper;
 import freight.atexproject.repository.*;
@@ -28,19 +29,22 @@ public class QuotationServiceImpl implements QuotationService {
     private final RfqRepository       rfqRepository;
     private final UserRepository      userRepository;
     private final QuotationMapper     quotationMapper;
+    private final NotificationService notificationService;
 
     public QuotationServiceImpl(
             QuotationRepository quotationRepository,
             InquiryRepository inquiryRepository,
             RfqRepository rfqRepository,
             UserRepository userRepository,
-            QuotationMapper quotationMapper
+            QuotationMapper quotationMapper,
+            NotificationService notificationService
     ) {
         this.quotationRepository = quotationRepository;
         this.inquiryRepository   = inquiryRepository;
         this.rfqRepository       = rfqRepository;
         this.userRepository      = userRepository;
         this.quotationMapper     = quotationMapper;
+        this.notificationService = notificationService;
     }
 
     // -------------------------------------------------------------------------
@@ -236,6 +240,17 @@ public class QuotationServiceImpl implements QuotationService {
         quotation.setSubmittedAt(LocalDateTime.now());
 
         Quotation submitted = quotationRepository.save(quotation);
+        User buyer = getBuyer(submitted);
+        if (buyer != null) {
+            notificationService.send(
+                    buyer,
+                    NotificationType.QUOTATION_RECEIVED,
+                    "Nouvelle offre reçue de " + submitted.getSupplier().getEmail()
+                            + " pour " + getParentReference(submitted),
+                    submitted.getId(),
+                    "QUOTATION"
+            );
+        }
         log.info("Quotation submitted: {}", submitted.getReferenceNumber());
 
         return quotationMapper.toResponse(submitted);
@@ -255,6 +270,17 @@ public class QuotationServiceImpl implements QuotationService {
         quotation.setStatus(QuotationStatus.WITHDRAWN);
 
         Quotation withdrawn = quotationRepository.save(quotation);
+
+        User buyer = getBuyer(withdrawn);
+        if (buyer != null) {
+            notificationService.send(
+                    buyer,
+                    NotificationType.QUOTATION_WITHDRAWN,
+                    "L'offre " + withdrawn.getReferenceNumber() + " a été retirée par le fournisseur.",
+                    withdrawn.getId(),
+                    "QUOTATION"
+            );
+        }
         log.info("Quotation withdrawn: {}", withdrawn.getReferenceNumber());
 
         return quotationMapper.toResponse(withdrawn);
@@ -300,7 +326,22 @@ public class QuotationServiceImpl implements QuotationService {
         log.info("Quotation {} {} by {}", reviewed.getReferenceNumber(), decision, buyerEmail);
 
         if (decision == QuotationStatus.ACCEPTED) {
+            notificationService.send(
+                    reviewed.getSupplier(),
+                    NotificationType.QUOTATION_ACCEPTED,
+                    "Félicitations ! Votre offre " + reviewed.getReferenceNumber() + " a été acceptée.",
+                    reviewed.getId(),
+                    "QUOTATION"
+            );
             awardParent(reviewed);
+        } else {
+            notificationService.send(
+                    reviewed.getSupplier(),
+                    NotificationType.QUOTATION_REJECTED,
+                    "Votre offre " + reviewed.getReferenceNumber() + " a été rejetée. Raison : " + request.rejectionReason(),
+                    reviewed.getId(),
+                    "QUOTATION"
+            );
         }
 
         return quotationMapper.toResponse(reviewed);
@@ -442,6 +483,18 @@ public class QuotationServiceImpl implements QuotationService {
         // Buyer sans filtre → on force SUBMITTED pour exclure les DRAFTs
         // Buyer avec un filtre valide (SUBMITTED, APPROVED, REJECTED, WITHDRAWN) → on laisse passer
         return requestedStatus != null ? requestedStatus : QuotationStatus.SUBMITTED;
+    }
+
+    private User getBuyer(Quotation quotation) {
+        if (quotation.getInquiry() != null) return quotation.getInquiry().getBuyer();
+        if (quotation.getRfq() != null)     return quotation.getRfq().getBuyer();
+        return null;
+    }
+
+    private String getParentReference(Quotation quotation) {
+        if (quotation.getInquiry() != null) return "l'inquiry " + quotation.getInquiry().getReferenceNumber();
+        if (quotation.getRfq() != null)     return "le RFQ " + quotation.getRfq().getReferenceNumber();
+        return "une demande";
     }
 
 
