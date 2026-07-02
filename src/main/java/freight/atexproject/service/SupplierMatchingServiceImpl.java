@@ -1,6 +1,9 @@
 package freight.atexproject.service;
 
+import freight.atexproject.client.MatchingServiceClient;
+import freight.atexproject.dtos.MatchRequest;
 import freight.atexproject.dtos.SupplierMatchResult;
+import freight.atexproject.dtos.SupplierSemanticScore;
 import freight.atexproject.entity.QuotationRequestForm;
 import freight.atexproject.entity.Rfq;
 import freight.atexproject.entity.SupplierProfile;
@@ -21,37 +24,91 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SupplierMatchingServiceImpl implements SupplierMatchingService {
 
-    // ── Poids du scoring métier (total = 1.0) ────────────────────────
     private static final double WEIGHT_COUNTRY       = 0.25;
     private static final double WEIGHT_INCOTERM      = 0.20;
     private static final double WEIGHT_CERTIFICATION = 0.20;
     private static final double WEIGHT_QUANTITY      = 0.20;
     private static final double WEIGHT_CATEGORY      = 0.15;
-
-    // ── Poids fusion finale ──────────────────────────────────────────
-    private static final double WEIGHT_BUSINESS  = 0.50;
-    private static final double WEIGHT_SEMANTIC  = 0.50;
+    private static final double WEIGHT_BUSINESS      = 0.50;
+    private static final double WEIGHT_SEMANTIC      = 0.50;
 
     private final RfqRepository             rfqRepository;
     private final SupplierProfileRepository supplierProfileRepository;
+    private final MatchingServiceClient matchingServiceClient;
 
+    @Override
     @Transactional(readOnly = true)
     public List<SupplierMatchResult> matchForRfq(UUID rfqId) {
         Rfq rfq = rfqRepository.findById(rfqId)
                 .orElseThrow(() -> new ResourceNotFoundException("RFQ", "id", rfqId));
 
         List<SupplierProfile> allProfiles = supplierProfileRepository.findAll();
+        if (allProfiles.isEmpty()) return List.of();
 
+        // 1. Prépare le texte RFQ pour les embeddings
+        String rfqText = buildRfqText(rfq);
+
+        // 2. Prépare les textes suppliers
+        List<MatchRequest.SupplierInput> supplierInputs = allProfiles.stream()
+                .map(p -> new MatchRequest.SupplierInput(
+                        p.getSupplier().getId().toString(),
+                        buildSupplierText(p)
+                ))
+                .toList();
+
+        // 3. Appel Python pour les scores sémantiques
+        List<SupplierSemanticScore> semanticScores = matchingServiceClient
+                .getSemanticScores(new MatchRequest(rfqText, supplierInputs));
+
+        // 4. Map supplierId → semanticScore
+        java.util.Map<String, Double> semanticMap = semanticScores.stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        SupplierSemanticScore::supplierId,
+                        SupplierSemanticScore::semanticScore
+                ));
+
+        // 5. Fusion scoring métier + sémantique
         return allProfiles.stream()
-                .map(profile -> scoreSupplier(rfq, profile))
-                .filter(result -> result.totalScore() > 0)
+                .map(profile -> {
+                    double semanticScore = semanticMap.getOrDefault(
+                            profile.getSupplier().getId().toString(), 0.0
+                    );
+                    return scoreSupplier(rfq, profile, semanticScore);
+                })
+                .filter(r -> r.totalScore() > 0)
                 .sorted(Comparator.comparingDouble(SupplierMatchResult::totalScore).reversed())
                 .toList();
     }
 
-    // ── Scoring métier complet ───────────────────────────────────────
+    // ── Construction des textes pour embeddings ──────────────────────
 
-    private SupplierMatchResult scoreSupplier(Rfq rfq, SupplierProfile profile) {
+    private String buildRfqText(Rfq rfq) {
+        StringBuilder sb = new StringBuilder();
+        if (rfq.getTitle() != null)              sb.append(rfq.getTitle()).append(" ");
+        if (rfq.getDescription() != null)        sb.append(rfq.getDescription()).append(" ");
+        if (rfq.getProductName() != null)        sb.append(rfq.getProductName()).append(" ");
+        if (rfq.getProductCategory() != null)    sb.append(rfq.getProductCategory()).append(" ");
+        if (rfq.getForm() != null) {
+            QuotationRequestForm f = rfq.getForm();
+            if (f.getCertifications() != null)   sb.append(f.getCertifications()).append(" ");
+            if (f.getDestinationCountry() != null) sb.append(f.getDestinationCountry()).append(" ");
+        }
+        return sb.toString().trim();
+    }
+
+    private String buildSupplierText(SupplierProfile profile) {
+        StringBuilder sb = new StringBuilder();
+        if (profile.getCompanyName() != null)    sb.append(profile.getCompanyName()).append(" ");
+        if (profile.getDescription() != null)    sb.append(profile.getDescription()).append(" ");
+        sb.append(String.join(" ", profile.getCategories())).append(" ");
+        sb.append(String.join(" ", profile.getCertifications())).append(" ");
+        sb.append(String.join(" ", profile.getCountriesServed()));
+        return sb.toString().trim();
+    }
+
+    // ── Scoring complet ──────────────────────────────────────────────
+
+    private SupplierMatchResult scoreSupplier(Rfq rfq, SupplierProfile profile, double semanticScore) {
         QuotationRequestForm form = rfq.getForm();
 
         double countryScore       = scoreCountry(form, profile);
@@ -67,9 +124,7 @@ public class SupplierMatchingServiceImpl implements SupplierMatchingService {
                         (quantityScore      * WEIGHT_QUANTITY)      +
                         (categoryScore      * WEIGHT_CATEGORY);
 
-        // semanticScore = 0.0 pour l'instant, sera rempli par le microservice Python
-        double semanticScore = 0.0;
-        double totalScore    = (businessScore * WEIGHT_BUSINESS) + (semanticScore * WEIGHT_SEMANTIC);
+        double totalScore = (businessScore * WEIGHT_BUSINESS) + (semanticScore * WEIGHT_SEMANTIC);
 
         return new SupplierMatchResult(
                 profile.getSupplier().getId(),
@@ -88,8 +143,6 @@ public class SupplierMatchingServiceImpl implements SupplierMatchingService {
         );
     }
 
-    // ── Critères atomiques ───────────────────────────────────────────
-
     private double scoreCountry(QuotationRequestForm form, SupplierProfile profile) {
         if (form == null || form.getDestinationCountry() == null) return 0.5;
         if (profile.getCountriesServed().isEmpty()) return 0.3;
@@ -106,17 +159,15 @@ public class SupplierMatchingServiceImpl implements SupplierMatchingService {
     }
 
     private double scoreCertification(QuotationRequestForm form, SupplierProfile profile) {
-        if (form == null || form.getCertifications() == null || form.getCertifications().isBlank()) return 0.5;
+        if (form == null || form.getCertifications() == null
+                || form.getCertifications().isBlank()) return 0.5;
         if (profile.getCertifications().isEmpty()) return 0.2;
-
         String[] required = form.getCertifications().split(",");
         long matched = 0;
         for (String req : required) {
             String trimmed = req.trim();
             if (profile.getCertifications().stream()
-                    .anyMatch(c -> c.equalsIgnoreCase(trimmed))) {
-                matched++;
-            }
+                    .anyMatch(c -> c.equalsIgnoreCase(trimmed))) matched++;
         }
         return (double) matched / required.length;
     }
@@ -124,11 +175,9 @@ public class SupplierMatchingServiceImpl implements SupplierMatchingService {
     private double scoreQuantity(QuotationRequestForm form, SupplierProfile profile) {
         if (form == null || form.getQuantity() == null) return 0.5;
         if (profile.getMinQuantity() == null && profile.getMaxQuantity() == null) return 0.3;
-
         double requested = form.getQuantity().doubleValue();
         boolean aboveMin = profile.getMinQuantity() == null || requested >= profile.getMinQuantity();
         boolean belowMax = profile.getMaxQuantity() == null || requested <= profile.getMaxQuantity();
-
         if (aboveMin && belowMax) return 1.0;
         if (aboveMin || belowMax) return 0.5;
         return 0.0;
