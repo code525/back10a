@@ -44,4 +44,6 @@ public interface RfqService {
     RfqResponse award(UUID id, String buyerEmail);
 
     void delete(UUID id, String buyerEmail);
+
+    RfqResponse publishToSupplier(UUID rfqId, UUID supplierId, String adminEmail);
 }

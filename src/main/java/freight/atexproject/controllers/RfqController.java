@@ -196,4 +196,15 @@ public class RfqController {
         List<SupplierMatchResult> results = supplierMatchingService.matchForRfq(id);
         return ResponseEntity.ok(ApiResponse.success(results));
     }
+
+    @PostMapping("/{rfqId}/publish-to/{supplierId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<RfqResponse>> publishToSupplier(
+            @PathVariable UUID rfqId,
+            @PathVariable UUID supplierId,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        RfqResponse response = rfqService.publishToSupplier(rfqId, supplierId, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "RFQ published to supplier successfully"));
+    }
 }

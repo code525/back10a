@@ -400,4 +400,53 @@ public class RfqServiceImpl implements RfqService {
 
         return candidate;
     }
+
+    @Override
+    @Transactional
+    public RfqResponse publishToSupplier(UUID rfqId, UUID supplierId, String adminEmail) {
+        Rfq rfq = loadRfq(rfqId);
+
+        if (rfq.getStatus() != RfqStatus.APPROVED) {
+            throw new BusinessException(
+                    "Only APPROVED RFQs can be published. Current status: " + rfq.getStatus()
+            );
+        }
+
+        User supplier = userRepository.findById(supplierId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", supplierId));
+
+        if (supplier.getRole() != Role.SUPPLIER) {
+            throw new BusinessException("Target user is not a supplier");
+        }
+
+        rfq.setStatus(RfqStatus.PUBLISHED);
+        rfq.setPublishedAt(LocalDateTime.now());
+
+        Rfq saved = rfqRepository.save(rfq);
+        log.info("RFQ {} published to supplier {} by admin {}",
+                saved.getReferenceNumber(), supplierId, adminEmail);
+
+        // Notifie le buyer
+        notificationService.send(
+                saved.getBuyer(),
+                NotificationType.RFQ_PUBLISHED,
+                "Votre RFQ " + saved.getReferenceNumber() + " a été publié vers un fournisseur recommandé.",
+                saved.getId(),
+                "RFQ"
+        );
+
+        // Notifie le supplier ciblé
+        notificationService.send(
+                supplier,
+                NotificationType.QUOTATION_RECEIVED,
+                "Un RFQ vous a été assigné : " + saved.getReferenceNumber()
+                        + " — " + saved.getTitle() + ". Vous pouvez soumettre une offre.",
+                saved.getId(),
+                "RFQ"
+        );
+
+        return rfqMapper.toResponse(saved);
+    }
+
+
 }
