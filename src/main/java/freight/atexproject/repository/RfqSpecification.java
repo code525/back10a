@@ -1,8 +1,12 @@
 package freight.atexproject.repository;
 
 import freight.atexproject.entity.Rfq;
+import freight.atexproject.entity.User;
 import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.time.LocalDateTime;
@@ -71,6 +75,28 @@ public final class RfqSpecification {
                 hasBuyer(buyerId),
                 matchesSearch(search),
                 deadlineBefore(deadlineBefore)
+        );
+    }
+
+    public static Specification<Rfq> visibleToSupplier(UUID supplierId) {
+        return (root, query, cb) -> {
+            if (supplierId == null) return null;
+
+            query.distinct(true); // évite les doublons dus au LEFT JOIN
+
+            Join<Rfq, User> targetedJoin = root.join("targetedSuppliers", JoinType.LEFT);
+
+            Predicate isPublic    = cb.isEmpty(root.get("targetedSuppliers"));
+            Predicate isTargeted  = cb.equal(targetedJoin.get("id"), supplierId);
+
+            return cb.or(isPublic, isTargeted);
+        };
+    }
+
+    public static Specification<Rfq> forSupplier(UUID supplierId) {
+        return Specification.allOf(
+                hasStatus(RfqStatus.PUBLISHED),
+                visibleToSupplier(supplierId)
         );
     }
 }

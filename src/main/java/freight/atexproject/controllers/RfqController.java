@@ -109,10 +109,11 @@ public class RfqController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection
+            @RequestParam(defaultValue = "DESC") Sort.Direction sortDirection,
+            @AuthenticationPrincipal UserDetails userDetails
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
-        Page<RfqSummaryResponse> rfqs = rfqService.findPublished(pageable);
+        Page<RfqSummaryResponse> rfqs = rfqService.findPublished(userDetails.getUsername(), pageable);
         return ResponseEntity.ok(ApiResponse.success(rfqs));
     }
 
@@ -158,15 +159,15 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response, "RFQ validation processed"));
     }
 
-    @PostMapping("/{id}/publish")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<RfqResponse>> publish(
-            @PathVariable UUID id,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
-        RfqResponse response = rfqService.publish(id, userDetails.getUsername());
-        return ResponseEntity.ok(ApiResponse.success(response, "RFQ published successfully"));
-    }
+//    @PostMapping("/{id}/publish")
+//    @PreAuthorize("hasRole('ADMIN')")
+//    public ResponseEntity<ApiResponse<RfqResponse>> publish(
+//            @PathVariable UUID id,
+//            @AuthenticationPrincipal UserDetails userDetails
+//    ) {
+//        RfqResponse response = rfqService.publish(id, userDetails.getUsername());
+//        return ResponseEntity.ok(ApiResponse.success(response, "RFQ published successfully"));
+//    }
 
     @PostMapping("/{id}/award")
     @PreAuthorize("hasRole('BUYER')")

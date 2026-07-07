@@ -26,7 +26,7 @@ public interface RfqService {
     );
 
     // Published RFQs visible to suppliers (for matching / browsing)
-    Page<RfqSummaryResponse> findPublished(Pageable pageable);
+    Page<RfqSummaryResponse> findPublished(String supplierEmail, Pageable pageable);
 
     RfqResponse update(UUID id, UpdateRfqRequest request, String buyerEmail);
 
@@ -38,7 +38,7 @@ public interface RfqService {
     RfqResponse validate(UUID id, ValidateRfqRequest request, String adminEmail);
 
     // Admin: publish an approved RFQ (triggers AI matching downstream)
-    RfqResponse publish(UUID id, String adminEmail);
+    //RfqResponse publish(UUID id, String adminEmail);
 
     // Buyer: award a supplier
     RfqResponse award(UUID id, String buyerEmail);

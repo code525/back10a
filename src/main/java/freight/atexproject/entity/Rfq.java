@@ -8,7 +8,9 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Entity
 @Table(
@@ -92,4 +94,13 @@ public class Rfq extends BaseEntity {
 
     @Column(name = "closed_at")
     private LocalDateTime closedAt;
+
+    @ManyToMany
+    @JoinTable(
+            name = "rfq_targeted_suppliers",
+            joinColumns = @JoinColumn(name = "rfq_id"),
+            inverseJoinColumns = @JoinColumn(name = "supplier_id")
+    )
+    @Builder.Default
+    private Set<User> targetedSuppliers = new HashSet<>();
 }

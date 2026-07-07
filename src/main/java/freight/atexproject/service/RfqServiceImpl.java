@@ -102,6 +102,14 @@ public class RfqServiceImpl implements RfqService {
         if (callerRole.equals("ROLE_SUPPLIER")) {
             if (rfq.getStatus() != RfqStatus.PUBLISHED)
                 throw new BusinessException("Access denied: RFQ is not published");
+
+            boolean isPublic = rfq.getTargetedSuppliers().isEmpty();
+            boolean isTargeted = rfq.getTargetedSuppliers().stream()
+                    .anyMatch(s -> s.getEmail().equals(callerEmail));
+
+            if (!isPublic && !isTargeted)
+                throw new BusinessException("Access denied: RFQ not targeted to you");
+
             return rfqMapper.toResponse(rfq);
         }
 
@@ -125,6 +133,14 @@ public class RfqServiceImpl implements RfqService {
         if (callerRole.equals("ROLE_SUPPLIER")) {
             if (rfq.getStatus() != RfqStatus.PUBLISHED)
                 throw new BusinessException("Access denied: RFQ is not published");
+
+            boolean isPublic = rfq.getTargetedSuppliers().isEmpty();
+            boolean isTargeted = rfq.getTargetedSuppliers().stream()
+                    .anyMatch(s -> s.getEmail().equals(callerEmail));
+
+            if (!isPublic && !isTargeted)
+                throw new BusinessException("Access denied: RFQ not targeted to you");
+
             return rfqMapper.toResponse(rfq);
         }
 
@@ -156,9 +172,10 @@ public class RfqServiceImpl implements RfqService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<RfqSummaryResponse> findPublished(Pageable pageable) {
+    public Page<RfqSummaryResponse> findPublished(String supplierEmail, Pageable pageable) {
+        User supplier = loadUser(supplierEmail);
         return rfqRepository.findAll(
-                RfqSpecification.forAdmin(RfqStatus.PUBLISHED, null, null, null, null),
+                RfqSpecification.forSupplier(supplier.getId()),
                 pageable
         ).map(rfqMapper::toSummaryResponse);
     }
@@ -306,30 +323,30 @@ public class RfqServiceImpl implements RfqService {
         return rfqMapper.toResponse(saved);
     }
 
-    @Override
-    @Transactional
-    public RfqResponse publish(UUID id, String adminEmail) {
-        Rfq rfq = loadRfq(id);
-
-        if (rfq.getStatus() != RfqStatus.APPROVED)
-            throw new BusinessException("Only APPROVED RFQs can be published. Current status: " + rfq.getStatus());
-
-        rfq.setStatus(RfqStatus.PUBLISHED);
-        rfq.setPublishedAt(LocalDateTime.now());
-        Rfq saved = rfqRepository.save(rfq);
-
-        // Notifie le buyer
-        notificationService.send(
-                saved.getBuyer(),
-                NotificationType.RFQ_PUBLISHED,
-                "Votre RFQ " + saved.getReferenceNumber() + " est maintenant publié et visible par les fournisseurs.",
-                saved.getId(),
-                "RFQ"
-        );
-
-        log.info("RFQ {} published by admin {}", rfq.getReferenceNumber(), adminEmail);
-        return rfqMapper.toResponse(saved);
-    }
+//    @Override
+//    @Transactional
+//    public RfqResponse publish(UUID id, String adminEmail) {
+//        Rfq rfq = loadRfq(id);
+//
+//        if (rfq.getStatus() != RfqStatus.APPROVED)
+//            throw new BusinessException("Only APPROVED RFQs can be published. Current status: " + rfq.getStatus());
+//
+//        rfq.setStatus(RfqStatus.PUBLISHED);
+//        rfq.setPublishedAt(LocalDateTime.now());
+//        Rfq saved = rfqRepository.save(rfq);
+//
+//        // Notifie le buyer
+//        notificationService.send(
+//                saved.getBuyer(),
+//                NotificationType.RFQ_PUBLISHED,
+//                "Votre RFQ " + saved.getReferenceNumber() + " est maintenant publié et visible par les fournisseurs.",
+//                saved.getId(),
+//                "RFQ"
+//        );
+//
+//        log.info("RFQ {} published by admin {}", rfq.getReferenceNumber(), adminEmail);
+//        return rfqMapper.toResponse(saved);
+//    }
 
     @Override
     @Transactional
@@ -406,10 +423,8 @@ public class RfqServiceImpl implements RfqService {
     public RfqResponse publishToSupplier(UUID rfqId, UUID supplierId, String adminEmail) {
         Rfq rfq = loadRfq(rfqId);
 
-        if (rfq.getStatus() != RfqStatus.APPROVED) {
-            throw new BusinessException(
-                    "Only APPROVED RFQs can be published. Current status: " + rfq.getStatus()
-            );
+        if (rfq.getStatus() != RfqStatus.APPROVED && rfq.getStatus() != RfqStatus.PUBLISHED) {
+            throw new BusinessException("Only APPROVED RFQs can be published. Current status: " + rfq.getStatus());
         }
 
         User supplier = userRepository.findById(supplierId)
@@ -419,8 +434,9 @@ public class RfqServiceImpl implements RfqService {
             throw new BusinessException("Target user is not a supplier");
         }
 
+        rfq.getTargetedSuppliers().add(supplier); // <-- ciblage réel
         rfq.setStatus(RfqStatus.PUBLISHED);
-        rfq.setPublishedAt(LocalDateTime.now());
+        if (rfq.getPublishedAt() == null) rfq.setPublishedAt(LocalDateTime.now());
 
         Rfq saved = rfqRepository.save(rfq);
         log.info("RFQ {} published to supplier {} by admin {}",
