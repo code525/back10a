@@ -17,6 +17,7 @@ import freight.atexproject.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -91,7 +92,12 @@ public class RfqServiceImpl implements RfqService {
     public RfqResponse findById(UUID id, String callerEmail, String callerRole) {
         Rfq rfq = loadRfq(id);
 
-        if (callerRole.equals("ROLE_ADMIN")) return rfqMapper.toResponse(rfq);
+        if (callerRole.equals("ROLE_ADMIN")) {
+            if (rfq.getStatus() == RfqStatus.DRAFT) {
+                throw new BusinessException("Access denied: RFQ is still a draft");
+            }
+            return rfqMapper.toResponse(rfq);
+        }
 
         if (callerRole.equals("ROLE_BUYER")) {
             if (!rfq.getBuyer().getEmail().equals(callerEmail))
@@ -122,7 +128,12 @@ public class RfqServiceImpl implements RfqService {
         Rfq rfq = rfqRepository.findByReferenceNumber(referenceNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("RFQ", "referenceNumber", referenceNumber));
 
-        if (callerRole.equals("ROLE_ADMIN")) return rfqMapper.toResponse(rfq);
+        if (callerRole.equals("ROLE_ADMIN")) {
+            if (rfq.getStatus() == RfqStatus.DRAFT) {
+                throw new BusinessException("Access denied: RFQ is still a draft");
+            }
+            return rfqMapper.toResponse(rfq);
+        }
 
         if (callerRole.equals("ROLE_BUYER")) {
             if (!rfq.getBuyer().getEmail().equals(callerEmail))
@@ -152,10 +163,16 @@ public class RfqServiceImpl implements RfqService {
     public Page<RfqSummaryResponse> findAllForAdmin(
             RfqStatus status, RfqPriority priority, UUID buyerId, String search, Pageable pageable
     ) {
-        return rfqRepository.findAll(
-                RfqSpecification.forAdmin(status, priority, buyerId, search, null),
-                pageable
-        ).map(rfqMapper::toSummaryResponse);
+        // Un admin ne doit jamais voir ni filtrer sur les RFQ en DRAFT
+        if (status == RfqStatus.DRAFT) {
+            throw new BusinessException("Admins cannot view draft RFQs");
+        }
+
+        Specification<Rfq> spec = RfqSpecification.forAdmin(status, priority, buyerId, search, null)
+                .and((root, query, cb) -> cb.notEqual(root.get("status"), RfqStatus.DRAFT));
+
+        return rfqRepository.findAll(spec, pageable)
+                .map(rfqMapper::toSummaryResponse);
     }
 
     @Override
