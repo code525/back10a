@@ -1,5 +1,6 @@
 package freight.atexproject.repository;
 
+import freight.atexproject.dtos.StatusCount;
 import freight.atexproject.entity.Rfq;
 import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
@@ -12,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -60,4 +62,12 @@ public interface RfqRepository extends JpaRepository<Rfq, UUID>, JpaSpecificatio
     );
 
     long countByBuyerIdAndStatus(UUID buyerId, RfqStatus status);
+
+    @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(r.status AS string), COUNT(r)) " +
+            "FROM Rfq r GROUP BY r.status")
+    List<StatusCount> countGroupByStatus();
+
+    @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(r.status AS string), COUNT(r)) " +
+            "FROM Rfq r WHERE r.buyer.id = :buyerId GROUP BY r.status")
+    List<StatusCount> countGroupByStatusForBuyer(@Param("buyerId") UUID buyerId);
 }

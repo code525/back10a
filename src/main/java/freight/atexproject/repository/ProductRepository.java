@@ -1,5 +1,6 @@
 package freight.atexproject.repository;
 
+import freight.atexproject.dtos.StatusCount;
 import freight.atexproject.entity.Product;
 import freight.atexproject.enums.ProductStatus;
 import org.springframework.data.domain.Page;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -58,4 +60,12 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
             @Param("search")     String search,
             Pageable pageable
     );
+
+    @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(p.status AS string), COUNT(p)) " +
+            "FROM Product p GROUP BY p.status")
+    List<StatusCount> countGroupByStatus();
+
+    @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(p.status AS string), COUNT(p)) " +
+            "FROM Product p WHERE p.supplier.id = :supplierId GROUP BY p.status")
+    List<StatusCount> countGroupByStatusForSupplier(@Param("supplierId") UUID supplierId);
 }
