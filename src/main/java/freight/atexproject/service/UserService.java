@@ -18,6 +18,8 @@ public interface UserService {
 
     UserResponse findByEmail(String email);
 
+    UserResponse updateCurrentUser(String email, UpdateUserRequest request);
+
     UserResponse updateUser(UUID id, UpdateUserRequest request);
 
     void deleteUser(UUID id);

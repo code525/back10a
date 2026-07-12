@@ -19,8 +19,16 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -71,7 +79,10 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional(readOnly = true)
     public Page<ProductSummaryResponse> searchCatalog(String category, String search, Pageable pageable) {
-        return productRepository.findApprovedWithFilters(category, search, pageable)
+        Pageable unsorted = org.springframework.data.domain.PageRequest.of(
+                pageable.getPageNumber(), pageable.getPageSize()
+        );
+        return productRepository.findApprovedWithFuzzySearch(search, unsorted)
                 .map(productMapper::toSummaryResponse);
     }
 
@@ -202,5 +213,45 @@ public class ProductServiceImpl implements ProductService {
     private User loadUser(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+    }
+
+    @Override
+    @Transactional
+    public ProductResponse uploadImage(UUID productId, MultipartFile file, String supplierEmail) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", productId));
+
+        if (!product.getSupplier().getEmail().equals(supplierEmail)) {
+            throw new BusinessException("Access denied: product does not belong to you");
+        }
+
+        if (file.isEmpty()) throw new BusinessException("File is empty");
+
+        String extension = StringUtils.getFilenameExtension(file.getOriginalFilename());
+        if (!List.of("jpg", "jpeg", "png", "webp").contains(extension.toLowerCase())) {
+            throw new BusinessException("Only JPG, PNG, WEBP images are allowed");
+        }
+
+        try {
+            Path uploadDir = Paths.get("uploads/products");
+            Files.createDirectories(uploadDir);
+
+            String filename = productId + "_" + System.currentTimeMillis() + "." + extension;
+            Path filePath = uploadDir.resolve(filename);
+            Files.copy(file.getInputStream(), filePath, StandardCopyOption.REPLACE_EXISTING);
+
+            // Supprime l'ancienne image si elle existe
+            if (product.getImageUrl() != null) {
+                String oldFilename = product.getImageUrl().replace("/api/products/images/", "");
+                Files.deleteIfExists(uploadDir.resolve(oldFilename));
+            }
+
+            product.setImageUrl("/api/products/images/" + filename);
+            Product saved = productRepository.save(product);
+            return productMapper.toResponse(saved);
+
+        } catch (IOException e) {
+            throw new BusinessException("Failed to upload image: " + e.getMessage());
+        }
     }
 }

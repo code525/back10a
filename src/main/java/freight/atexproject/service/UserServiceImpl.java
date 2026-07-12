@@ -50,6 +50,18 @@ public class UserServiceImpl implements UserService {
                 .map(userMapper::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
     }
+    @Override
+    @Transactional
+    public UserResponse updateCurrentUser(String email, UpdateUserRequest request) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+
+        userMapper.updateEntityFromRequest(user, request);
+        User updatedUser = userRepository.save(user);
+
+        log.info("User updated (self-service): {}", updatedUser.getEmail());
+        return userMapper.toResponse(updatedUser);
+    }
 
     @Override
     @Transactional

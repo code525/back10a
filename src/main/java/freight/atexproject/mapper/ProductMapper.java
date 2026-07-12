@@ -21,6 +21,7 @@ public interface ProductMapper {
     @Mapping(target = "rejectionReason", ignore = true)
     @Mapping(target = "createdAt",       ignore = true)
     @Mapping(target = "updatedAt",       ignore = true)
+    @Mapping(target = "imageUrl",          ignore = true)
     Product toEntity(CreateProductRequest request);
 
     @Mapping(target = "supplier.id",          source = "supplier.id")
@@ -45,5 +46,6 @@ public interface ProductMapper {
     @Mapping(target = "rejectionReason", ignore = true)
     @Mapping(target = "createdAt",       ignore = true)
     @Mapping(target = "updatedAt",       ignore = true)
+    @Mapping(target = "imageUrl",        ignore = true)
     void updateEntityFromRequest(@MappingTarget Product product, UpdateProductRequest request);
 }

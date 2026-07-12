@@ -29,6 +29,8 @@ public interface QuotationMapper {
 
     @Mapping(target = "parentType",
             expression = "java(quotation.getInquiry() != null ? \"INQUIRY\" : \"RFQ\")")
+    @Mapping(target = "parentId",
+            expression = "java(quotation.getInquiry() != null ? quotation.getInquiry().getId() : quotation.getRfq().getId())")
     @Mapping(target = "parentReferenceNumber", source = "parentReferenceNumber")
     @Mapping(target = "parentTitle",
             expression = "java(quotation.getInquiry() != null ? quotation.getInquiry().getTitle() : quotation.getRfq().getTitle())")

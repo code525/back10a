@@ -8,6 +8,7 @@ import freight.atexproject.dtos.ProductSummaryResponse;
 import freight.atexproject.enums.ProductStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -35,4 +36,6 @@ public interface ProductService {
     ProductResponse validate(UUID id, ValidateProductRequest request, String adminEmail);
 
     void delete(UUID id, String supplierEmail);
+
+    ProductResponse uploadImage(UUID productId, MultipartFile file, String supplierEmail);
 }

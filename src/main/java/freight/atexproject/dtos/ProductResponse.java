@@ -25,7 +25,8 @@ public record ProductResponse(
         LocalDateTime validatedAt,
         String rejectionReason,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        String imageUrl
 ) {
     @Builder
     public record SupplierSummary(UUID id, String firstName, String lastName,

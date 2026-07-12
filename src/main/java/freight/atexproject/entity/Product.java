@@ -67,4 +67,7 @@ public class Product extends BaseEntity {
 
     @Column(name = "rejection_reason", columnDefinition = "TEXT")
     private String rejectionReason;
+
+    @Column(name = "image_url")
+    private String imageUrl;
 }

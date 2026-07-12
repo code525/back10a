@@ -18,5 +18,6 @@ public record ProductSummaryResponse(
         String referenceCode,
         ProductStatus status,
         String supplierCompanyName,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String imageUrl
 ) {}

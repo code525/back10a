@@ -12,6 +12,10 @@ public record QuotationSummaryResponse(
         UUID id,
         String referenceNumber,
         String parentType,            // "INQUIRY" or "RFQ"
+
+        UUID parentId,                 // ← à ajouter
+
+
         String parentReferenceNumber,
         String parentTitle,
         String supplierCompanyName,
