@@ -172,13 +172,34 @@ public class ProductServiceImpl implements ProductService {
         return productMapper.toResponse(saved);
     }
 
+//    @Override
+//    @Transactional
+//    public void delete(UUID id, String userEmail) {
+//        Product product = loadProductForModification(id, userEmail);
+//
+//        if (product.getStatus() != ProductStatus.PENDING_VALIDATION
+//                && product.getStatus() != ProductStatus.REJECTED) {
+//            throw new BusinessException(
+//                    "Only PENDING_VALIDATION or REJECTED products can be deleted. Current status: "
+//                            + product.getStatus()
+//            );
+//        }
+//
+//        productRepository.delete(product);
+//        log.info("Product deleted: {} by: {}", product.getName(), userEmail);
+//    }
+
     @Override
     @Transactional
     public void delete(UUID id, String userEmail) {
         Product product = loadProductForModification(id, userEmail);
+        User user = loadUser(userEmail);
 
-        if (product.getStatus() != ProductStatus.PENDING_VALIDATION
-                && product.getStatus() != ProductStatus.REJECTED) {
+        boolean isAdmin = user.getRole() == Role.ADMIN;
+        boolean deletableStatus = product.getStatus() == ProductStatus.PENDING_VALIDATION
+                || product.getStatus() == ProductStatus.REJECTED;
+
+        if (!isAdmin && !deletableStatus) {
             throw new BusinessException(
                     "Only PENDING_VALIDATION or REJECTED products can be deleted. Current status: "
                             + product.getStatus()
