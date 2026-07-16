@@ -1,9 +1,12 @@
 package freight.atexproject.entity;
 
 import freight.atexproject.enums.ProductStatus;
+import freight.atexproject.enums.PriceType;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -51,6 +54,26 @@ public class Product extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     private ProductStatus status = ProductStatus.PENDING_VALIDATION;
+
+    // --- Pricing Information ---
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_type", length = 20)
+    private PriceType priceType;
+
+    @Column(name = "currency", length = 10)
+    private String currency;
+
+    @Column(name = "unit_price", precision = 14, scale = 2)
+    private BigDecimal unitPrice;
+
+    @Column(name = "max_price", precision = 14, scale = 2)
+    private BigDecimal maxPrice;
+
+    @Column(name = "price_valid_until")
+    private LocalDate priceValidUntil;
+
+    // --- fin Pricing Information ---
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "supplier_id", nullable = false,

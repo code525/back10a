@@ -6,6 +6,7 @@ import freight.atexproject.dtos.ValidateProductRequest;
 import freight.atexproject.dtos.ProductResponse;
 import freight.atexproject.dtos.ProductSummaryResponse;
 import freight.atexproject.entity.Product;
+import freight.atexproject.enums.PriceType;
 import freight.atexproject.entity.User;
 import freight.atexproject.enums.ProductStatus;
 import freight.atexproject.enums.Role;
@@ -23,6 +24,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -57,6 +59,8 @@ public class ProductServiceImpl implements ProductService {
         if (supplier.getRole() != Role.SUPPLIER) {
             throw new BusinessException("Only suppliers can create products");
         }
+
+        validatePricing(request.priceType(), request.unitPrice(), request.maxPrice()); // ← ajouté ici
 
         Product product = productMapper.toEntity(request);
         product.setSupplier(supplier);
@@ -110,23 +114,26 @@ public class ProductServiceImpl implements ProductService {
     public ProductResponse update(UUID id, UpdateProductRequest request, String userEmail) {
         Product product = loadProductForModification(id, userEmail);
 
-        if (product.getStatus() != ProductStatus.PENDING_VALIDATION
-                && product.getStatus() != ProductStatus.REJECTED) {
-            throw new BusinessException(
-                    "Only PENDING_VALIDATION or REJECTED products can be updated. Current status: "
-                            + product.getStatus()
-            );
-        }
+        PriceType effectivePriceType = request.priceType() != null ? request.priceType() : product.getPriceType();
+        BigDecimal effectiveUnitPrice = request.unitPrice() != null ? request.unitPrice() : product.getUnitPrice();
+        BigDecimal effectiveMaxPrice = request.maxPrice() != null ? request.maxPrice() : product.getMaxPrice();
+        validatePricing(effectivePriceType, effectiveUnitPrice, effectiveMaxPrice);
 
         productMapper.updateEntityFromRequest(product, request);
 
-        if (product.getStatus() == ProductStatus.REJECTED) {
+        // Toute modification renvoie le produit en attente de validation,
+        // qu'il ait été APPROVED ou REJECTED — un supplier peut modifier
+        // n'importe quand, mais ça redéclenche systématiquement une revue admin.
+        if (product.getStatus() == ProductStatus.APPROVED
+                || product.getStatus() == ProductStatus.REJECTED) {
             product.setStatus(ProductStatus.PENDING_VALIDATION);
             product.setRejectionReason(null);
+            product.setValidatedBy(null);
+            product.setValidatedAt(null);
         }
 
         Product saved = productRepository.save(product);
-        log.info("Product updated: {}", saved.getName());
+        log.info("Product updated: {} (status reset to {})", saved.getName(), saved.getStatus());
 
         return productMapper.toResponse(saved);
     }
@@ -189,24 +196,34 @@ public class ProductServiceImpl implements ProductService {
 //        log.info("Product deleted: {} by: {}", product.getName(), userEmail);
 //    }
 
+//    @Override
+//    @Transactional
+//    public void delete(UUID id, String userEmail) {
+//        Product product = loadProductForModification(id, userEmail);
+//        User user = loadUser(userEmail);
+//
+//        boolean isAdmin = user.getRole() == Role.ADMIN;
+//        boolean deletableStatus = product.getStatus() == ProductStatus.PENDING_VALIDATION
+//                || product.getStatus() == ProductStatus.REJECTED;
+//
+//        if (!isAdmin && !deletableStatus) {
+//            throw new BusinessException(
+//                    "Only PENDING_VALIDATION or REJECTED products can be deleted. Current status: "
+//                            + product.getStatus()
+//            );
+//        }
+//
+//        productRepository.delete(product);
+//        log.info("Product deleted: {} by: {}", product.getName(), userEmail);
+//    }
+
     @Override
     @Transactional
     public void delete(UUID id, String userEmail) {
         Product product = loadProductForModification(id, userEmail);
-        User user = loadUser(userEmail);
-
-        boolean isAdmin = user.getRole() == Role.ADMIN;
-        boolean deletableStatus = product.getStatus() == ProductStatus.PENDING_VALIDATION
-                || product.getStatus() == ProductStatus.REJECTED;
-
-        if (!isAdmin && !deletableStatus) {
-            throw new BusinessException(
-                    "Only PENDING_VALIDATION or REJECTED products can be deleted. Current status: "
-                            + product.getStatus()
-            );
-        }
 
         productRepository.delete(product);
+
         log.info("Product deleted: {} by: {}", product.getName(), userEmail);
     }
 
@@ -234,6 +251,19 @@ public class ProductServiceImpl implements ProductService {
     private User loadUser(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+    }
+    private void validatePricing(PriceType priceType, BigDecimal unitPrice, BigDecimal maxPrice) {
+        if (priceType == PriceType.RANGE) {
+            if (maxPrice == null) {
+                throw new BusinessException("Max price is required when price type is RANGE");
+            }
+            if (maxPrice.compareTo(unitPrice) <= 0) {
+                throw new BusinessException("Max price must be greater than unit price");
+            }
+        }
+        if (priceType == PriceType.FIXED && maxPrice != null) {
+            throw new BusinessException("Max price must be null when price type is FIXED");
+        }
     }
 
     @Override
@@ -275,4 +305,5 @@ public class ProductServiceImpl implements ProductService {
             throw new BusinessException("Failed to upload image: " + e.getMessage());
         }
     }
+
 }

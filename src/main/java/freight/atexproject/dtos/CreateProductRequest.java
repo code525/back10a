@@ -1,8 +1,14 @@
 package freight.atexproject.dtos;
 
+import freight.atexproject.enums.PriceType;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Builder;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
 
 @Builder
 public record CreateProductRequest(
@@ -35,5 +41,22 @@ public record CreateProductRequest(
         String referenceCode,
 
         @Size(max = 5000, message = "Specifications must not exceed 5000 characters")
-        String specifications
+        String specifications,
+
+        @NotNull(message = "Price type is required")
+        PriceType priceType,
+
+        @NotBlank(message = "Currency is required")
+        @Size(max = 10, message = "Currency must not exceed 10 characters")
+        String currency,
+
+        @NotNull(message = "Unit price is required")
+        @DecimalMin(value = "0.0", inclusive = false, message = "Unit price must be greater than 0")
+        BigDecimal unitPrice,
+
+        // Requis uniquement si priceType = RANGE (contrôlé dans le service,
+        // pas via une annotation seule car ça dépend d'un autre champ)
+        BigDecimal maxPrice,
+
+        LocalDate priceValidUntil
 ) {}

@@ -38,4 +38,7 @@ public interface ProductService {
     void delete(UUID id, String supplierEmail);
 
     ProductResponse uploadImage(UUID productId, MultipartFile file, String supplierEmail);
+
+
+
 }

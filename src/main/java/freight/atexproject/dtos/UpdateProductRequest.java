@@ -1,7 +1,12 @@
 package freight.atexproject.dtos;
 
+import freight.atexproject.enums.PriceType;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Size;
 import lombok.Builder;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
 
 @Builder
 public record UpdateProductRequest(
@@ -31,5 +36,17 @@ public record UpdateProductRequest(
         String referenceCode,
 
         @Size(max = 5000, message = "Specifications must not exceed 5000 characters")
-        String specifications
+        String specifications,
+
+        PriceType priceType,
+
+        @Size(max = 10, message = "Currency must not exceed 10 characters")
+        String currency,
+
+        @DecimalMin(value = "0.0", inclusive = false, message = "Unit price must be greater than 0")
+        BigDecimal unitPrice,
+
+        BigDecimal maxPrice,
+
+        LocalDate priceValidUntil
 ) {}
