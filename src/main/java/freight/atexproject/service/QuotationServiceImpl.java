@@ -3,7 +3,6 @@ package freight.atexproject.service;
 import freight.atexproject.dtos.*;
 import freight.atexproject.entity.*;
 import freight.atexproject.enums.*;
-import freight.atexproject.service.NotificationService;
 import freight.atexproject.exceptions.*;
 import freight.atexproject.mapper.QuotationMapper;
 import freight.atexproject.repository.*;
@@ -30,6 +29,7 @@ public class QuotationServiceImpl implements QuotationService {
     private final UserRepository      userRepository;
     private final QuotationMapper     quotationMapper;
     private final NotificationService notificationService;
+    private final QuotationNegotiationRepository negotiationRepository;
 
     public QuotationServiceImpl(
             QuotationRepository quotationRepository,
@@ -37,7 +37,8 @@ public class QuotationServiceImpl implements QuotationService {
             RfqRepository rfqRepository,
             UserRepository userRepository,
             QuotationMapper quotationMapper,
-            NotificationService notificationService
+            NotificationService notificationService,
+            QuotationNegotiationRepository negotiationRepository
     ) {
         this.quotationRepository = quotationRepository;
         this.inquiryRepository   = inquiryRepository;
@@ -45,6 +46,7 @@ public class QuotationServiceImpl implements QuotationService {
         this.userRepository      = userRepository;
         this.quotationMapper     = quotationMapper;
         this.notificationService = notificationService;
+        this.negotiationRepository = negotiationRepository;
     }
 
     // -------------------------------------------------------------------------
@@ -131,6 +133,29 @@ public class QuotationServiceImpl implements QuotationService {
         return quotationMapper.toResponse(quotation);
     }
 
+//    @Override
+//    @Transactional(readOnly = true)
+//    public Page<QuotationSummaryResponse> findByInquiry(
+//            UUID inquiryId, String requesterEmail, QuotationStatus status, Pageable pageable
+//    ) {
+//        Inquiry inquiry = inquiryRepository.findById(inquiryId)
+//                .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", inquiryId));
+//
+//        User requester = loadUser(requesterEmail);
+//        boolean isAdmin = requester.getRole() == Role.ADMIN;
+//        boolean isOwner = inquiry.getBuyer().getId().equals(requester.getId());
+//
+//        if (!isOwner && !isAdmin) {
+//            throw new BusinessException("Access denied: inquiry does not belong to the current user");
+//        }
+//
+//        // Buyers only see SUBMITTED+ quotations, never DRAFTs
+//        QuotationStatus effectiveStatus = resolveStatusForBuyer(requester, status);
+//
+//        return quotationRepository.findByInquiryWithFilters(inquiryId, effectiveStatus, pageable)
+//                .map(quotationMapper::toSummaryResponse);
+//    }
+
     @Override
     @Transactional(readOnly = true)
     public Page<QuotationSummaryResponse> findByInquiry(
@@ -147,11 +172,21 @@ public class QuotationServiceImpl implements QuotationService {
             throw new BusinessException("Access denied: inquiry does not belong to the current user");
         }
 
-        // Buyers only see SUBMITTED+ quotations, never DRAFTs
         QuotationStatus effectiveStatus = resolveStatusForBuyer(requester, status);
 
-        return quotationRepository.findByInquiryWithFilters(inquiryId, effectiveStatus, pageable)
-                .map(quotationMapper::toSummaryResponse);
+        Page<Quotation> page = quotationRepository.findByInquiryWithFilters(inquiryId, effectiveStatus, pageable);
+
+        // Sécurité : si aucun filtre explicite et que le requester est un
+        // buyer, on exclut manuellement les DRAFT (jamais censés lui être
+        // visibles), sans pour autant cacher NEGOTIATING/ACCEPTED/etc.
+        if (requester.getRole() == Role.BUYER && effectiveStatus == null) {
+            List<Quotation> filtered = page.getContent().stream()
+                    .filter(q -> q.getStatus() != QuotationStatus.DRAFT)
+                    .toList();
+            page = new org.springframework.data.domain.PageImpl<>(filtered, pageable, filtered.size());
+        }
+
+        return page.map(quotationMapper::toSummaryResponse);
     }
 
     @Override
@@ -362,9 +397,200 @@ public class QuotationServiceImpl implements QuotationService {
         log.info("Quotation deleted: {} by supplier: {}", quotation.getReferenceNumber(), supplierEmail);
     }
 
+    @Override
+    @Transactional
+    public QuotationResponse counterOffer(UUID quotationId, CounterOfferRequest request, String requesterEmail) {
+        Quotation quotation = loadQuotation(quotationId);
+        User requester = loadUser(requesterEmail);
+
+        NegotiationRole requesterRole = resolveNegotiationRole(quotation, requester);
+
+        if (quotation.getStatus() != QuotationStatus.SUBMITTED
+                && quotation.getStatus() != QuotationStatus.NEGOTIATING) {
+            throw new BusinessException(
+                    "Counter-offers are only allowed on SUBMITTED or NEGOTIATING quotations. Current status: "
+                            + quotation.getStatus()
+            );
+        }
+
+        // Empêche de contre-proposer sur sa propre dernière proposition
+        negotiationRepository.findFirstByQuotationIdOrderByCreatedAtDesc(quotationId).ifPresent(last -> {
+            if (last.getProposedByRole() == requesterRole) {
+                throw new BusinessException("Waiting for the other party to respond to your last offer");
+            }
+        });
+
+        QuotationNegotiation negotiation = QuotationNegotiation.builder()
+                .quotation(quotation)
+                .proposedBy(requester)
+                .proposedByRole(requesterRole)
+                .price(request.price())
+                .currency(request.currency() != null ? request.currency() : quotation.getCurrency())
+                .availableQuantity(request.availableQuantity())
+                .deliveryTimeDays(request.deliveryTimeDays())
+                .validityDays(request.validityDays())
+                .paymentConditions(request.paymentConditions())
+                .message(request.message())
+                .build();
+
+        negotiationRepository.save(negotiation);
+
+        quotation.setStatus(QuotationStatus.NEGOTIATING);
+        Quotation saved = quotationRepository.save(quotation);
+
+        notifyOtherParty(
+                saved, requesterRole,
+                NotificationType.QUOTATION_COUNTERED,
+                "Contre-offre reçue sur " + saved.getReferenceNumber() + " : "
+                        + request.price() + " " + (request.currency() != null ? request.currency() : saved.getCurrency())
+        );
+
+        log.info("Counter-offer submitted on {} by {} ({})", saved.getReferenceNumber(), requesterEmail, requesterRole);
+
+        return quotationMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public QuotationResponse acceptNegotiation(UUID quotationId, String requesterEmail) {
+        Quotation quotation = loadQuotation(quotationId);
+        User requester = loadUser(requesterEmail);
+        NegotiationRole requesterRole = resolveNegotiationRole(quotation, requester);
+
+        if (quotation.getStatus() != QuotationStatus.NEGOTIATING) {
+            throw new BusinessException(
+                    "Only NEGOTIATING quotations can be accepted this way. Current status: " + quotation.getStatus()
+            );
+        }
+
+        QuotationNegotiation last = negotiationRepository.findFirstByQuotationIdOrderByCreatedAtDesc(quotationId)
+                .orElseThrow(() -> new BusinessException("No negotiation history found"));
+
+        if (last.getProposedByRole() == requesterRole) {
+            throw new BusinessException("You cannot accept your own proposal");
+        }
+
+        // Applique les conditions de la dernière proposition à l'offre officielle
+        quotation.setPrice(last.getPrice());
+        quotation.setCurrency(last.getCurrency());
+        if (last.getAvailableQuantity() != null) quotation.setAvailableQuantity(last.getAvailableQuantity());
+        if (last.getDeliveryTimeDays() != null)  quotation.setDeliveryTimeDays(last.getDeliveryTimeDays());
+        if (last.getValidityDays() != null)      quotation.setValidityDays(last.getValidityDays());
+        if (last.getPaymentConditions() != null) quotation.setPaymentConditions(last.getPaymentConditions());
+
+        quotation.setStatus(QuotationStatus.ACCEPTED);
+        quotation.setReviewedAt(LocalDateTime.now());
+        if (requesterRole == NegotiationRole.BUYER) {
+            quotation.setReviewedBy(requester);
+        }
+
+        Quotation saved = quotationRepository.save(quotation);
+
+        notifyOtherParty(
+                saved, requesterRole,
+                NotificationType.QUOTATION_ACCEPTED,
+                "Votre proposition sur " + saved.getReferenceNumber() + " a été acceptée !"
+        );
+
+        // Le deal n'est définitivement scellé (attribution du parent) que
+        // lorsque c'est le BUYER qui accepte — cohérent avec la règle
+        // métier existante ("admin does not review quotations").
+        if (requesterRole == NegotiationRole.BUYER) {
+            awardParent(saved);
+        }
+
+        log.info("Negotiation accepted on {} by {} ({})", saved.getReferenceNumber(), requesterEmail, requesterRole);
+
+        return quotationMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public QuotationResponse rejectNegotiation(UUID quotationId, RejectNegotiationRequest request, String requesterEmail) {
+        Quotation quotation = loadQuotation(quotationId);
+        User requester = loadUser(requesterEmail);
+        NegotiationRole requesterRole = resolveNegotiationRole(quotation, requester);
+
+        if (quotation.getStatus() != QuotationStatus.NEGOTIATING
+                && quotation.getStatus() != QuotationStatus.SUBMITTED) {
+            throw new BusinessException(
+                    "Only SUBMITTED or NEGOTIATING quotations can be rejected this way. Current status: "
+                            + quotation.getStatus()
+            );
+        }
+
+        quotation.setStatus(QuotationStatus.REJECTED);
+        quotation.setRejectionReason(request.reason());
+        quotation.setReviewedAt(LocalDateTime.now());
+        if (requesterRole == NegotiationRole.BUYER) {
+            quotation.setReviewedBy(requester);
+        }
+
+        Quotation saved = quotationRepository.save(quotation);
+
+        notifyOtherParty(
+                saved, requesterRole,
+                NotificationType.QUOTATION_REJECTED,
+                "La négociation sur " + saved.getReferenceNumber() + " a été close (rejetée)."
+                        + (request.reason() != null ? " Raison : " + request.reason() : "")
+        );
+
+        log.info("Negotiation rejected on {} by {} ({})", saved.getReferenceNumber(), requesterEmail, requesterRole);
+
+        return quotationMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<NegotiationResponse> getNegotiationHistory(UUID quotationId, String requesterEmail) {
+        Quotation quotation = loadQuotation(quotationId);
+        User requester = loadUser(requesterEmail);
+        assertCanView(quotation, requester); // réutilise la méthode déjà existante
+
+        return negotiationRepository.findByQuotationIdOrderByCreatedAtAsc(quotationId).stream()
+                .map(n -> NegotiationResponse.builder()
+                        .id(n.getId())
+                        .proposedByRole(n.getProposedByRole())
+                        .proposedByName(n.getProposedBy().getFirstName() + " " + n.getProposedBy().getLastName())
+                        .price(n.getPrice())
+                        .currency(n.getCurrency())
+                        .availableQuantity(n.getAvailableQuantity())
+                        .deliveryTimeDays(n.getDeliveryTimeDays())
+                        .validityDays(n.getValidityDays())
+                        .paymentConditions(n.getPaymentConditions())
+                        .message(n.getMessage())
+                        .createdAt(n.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+
+    private NegotiationRole resolveNegotiationRole(Quotation quotation, User requester) {
+        if (quotation.getSupplier().getId().equals(requester.getId())) {
+            return NegotiationRole.SUPPLIER;
+        }
+        if (isParentOwnedByBuyer(quotation, requester)) {
+            return NegotiationRole.BUYER;
+        }
+        throw new BusinessException("Access denied: you are not a party to this quotation");
+    }
+
+    private void notifyOtherParty(Quotation quotation, NegotiationRole actingRole, NotificationType type, String message) {
+        if (actingRole == NegotiationRole.BUYER) {
+            notificationService.send(quotation.getSupplier(), type, message, quotation.getId(), "QUOTATION");
+        } else {
+            User buyer = getBuyer(quotation);
+            if (buyer != null) {
+                notificationService.send(buyer, type, message, quotation.getId(), "QUOTATION");
+            }
+        }
+    }
+
 
     private void awardParent(Quotation accepted) {
         if (accepted.getInquiry() != null) {
@@ -473,6 +699,18 @@ public class QuotationServiceImpl implements QuotationService {
      * - If the buyer explicitly requests DRAFT → reject with a clear error.
      * - Admins and suppliers are unaffected.
      */
+//    private QuotationStatus resolveStatusForBuyer(User requester, QuotationStatus requestedStatus) {
+//        if (requester.getRole() != Role.BUYER) {
+//            return requestedStatus; // admin/supplier: aucune restriction
+//        }
+//        if (requestedStatus == QuotationStatus.DRAFT) {
+//            throw new BusinessException("Buyers cannot filter quotations by DRAFT status");
+//        }
+//        // Buyer sans filtre → on force SUBMITTED pour exclure les DRAFTs
+//        // Buyer avec un filtre valide (SUBMITTED, APPROVED, REJECTED, WITHDRAWN) → on laisse passer
+//        return requestedStatus != null ? requestedStatus : QuotationStatus.SUBMITTED;
+//    }
+
     private QuotationStatus resolveStatusForBuyer(User requester, QuotationStatus requestedStatus) {
         if (requester.getRole() != Role.BUYER) {
             return requestedStatus; // admin/supplier: aucune restriction
@@ -480,9 +718,11 @@ public class QuotationServiceImpl implements QuotationService {
         if (requestedStatus == QuotationStatus.DRAFT) {
             throw new BusinessException("Buyers cannot filter quotations by DRAFT status");
         }
-        // Buyer sans filtre → on force SUBMITTED pour exclure les DRAFTs
-        // Buyer avec un filtre valide (SUBMITTED, APPROVED, REJECTED, WITHDRAWN) → on laisse passer
-        return requestedStatus != null ? requestedStatus : QuotationStatus.SUBMITTED;
+        // On laisse passer null tel quel : le repository doit traiter
+        // "status IS NULL" comme "pas de filtre" (tous statuts sauf DRAFT,
+        // exclus juste en dessous). Avant, on forçait SUBMITTED, ce qui
+        // cachait à tort NEGOTIATING/ACCEPTED/REJECTED/WITHDRAWN au buyer.
+        return requestedStatus;
     }
 
     private User getBuyer(Quotation quotation) {
@@ -496,6 +736,7 @@ public class QuotationServiceImpl implements QuotationService {
         if (quotation.getRfq() != null)     return "le RFQ " + quotation.getRfq().getReferenceNumber();
         return "une demande";
     }
+
 
 
 }

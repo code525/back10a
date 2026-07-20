@@ -15,6 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -172,5 +173,47 @@ public class QuotationController {
     ) {
         quotationService.delete(id, userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(null, "Quotation deleted successfully"));
+    }
+
+    @PostMapping("/{id}/counter-offer")
+    @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
+    public ResponseEntity<ApiResponse<QuotationResponse>> counterOffer(
+            @PathVariable UUID id,
+            @Valid @RequestBody CounterOfferRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        QuotationResponse response = quotationService.counterOffer(id, request, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Counter-offer submitted"));
+    }
+
+    @PostMapping("/{id}/negotiation/accept")
+    @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
+    public ResponseEntity<ApiResponse<QuotationResponse>> acceptNegotiation(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        QuotationResponse response = quotationService.acceptNegotiation(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Negotiation accepted"));
+    }
+
+    @PostMapping("/{id}/negotiation/reject")
+    @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
+    public ResponseEntity<ApiResponse<QuotationResponse>> rejectNegotiation(
+            @PathVariable UUID id,
+            @Valid @RequestBody RejectNegotiationRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        QuotationResponse response = quotationService.rejectNegotiation(id, request, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response, "Negotiation rejected"));
+    }
+
+    @GetMapping("/{id}/negotiations")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
+    public ResponseEntity<ApiResponse<List<NegotiationResponse>>> getNegotiations(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        List<NegotiationResponse> response = quotationService.getNegotiationHistory(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 }
