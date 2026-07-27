@@ -74,4 +74,34 @@ public interface InquiryRepository extends JpaRepository<Inquiry, UUID> {
     @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(i.status AS string), COUNT(i)) " +
             "FROM Inquiry i WHERE i.buyer.id = :buyerId GROUP BY i.status")
     List<StatusCount> countGroupByStatusForBuyer(@Param("buyerId") UUID buyerId);
+
+
+
+    @Query(value = """
+    SELECT to_char(date_trunc('month', i.created_at), 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM inquiries i
+    WHERE i.status != 'DRAFT'
+    GROUP BY 1 ORDER BY 1
+    """, nativeQuery = true)
+    List<Object[]> countInquiriesByMonthRaw();
+
+    @Query(value = """
+    SELECT p.category, COUNT(*) AS cnt
+    FROM inquiries i
+    JOIN products p ON p.id = i.product_id
+    WHERE i.status != 'DRAFT'
+    GROUP BY p.category ORDER BY cnt DESC LIMIT 10
+    """, nativeQuery = true)
+    List<Object[]> countInquiriesByCategoryRaw();
+
+    @Query(value = """
+    SELECT destination_country, COUNT(*) AS cnt
+    FROM inquiries
+    WHERE status != 'DRAFT' AND destination_country IS NOT NULL
+    GROUP BY destination_country ORDER BY cnt DESC LIMIT 10
+    """, nativeQuery = true)
+    List<Object[]> countInquiriesByCountryRaw();
+
+
+    long countByStatus(InquiryStatus status);
 }

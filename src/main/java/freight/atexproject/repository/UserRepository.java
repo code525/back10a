@@ -29,6 +29,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     List<User> findAllByRole(Role role);
 
 
+
     @Query("""
         SELECT u FROM User u
         WHERE (:role IS NULL OR u.role = :role)
@@ -47,4 +48,13 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("search") String search,
             Pageable pageable
     );
+
+
+
+
+
+
+
+    long countByRole(Role role);
+
 }

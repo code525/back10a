@@ -3,6 +3,7 @@ package freight.atexproject.repository;
 import freight.atexproject.dtos.StatusCount;
 import freight.atexproject.entity.Quotation;
 import freight.atexproject.enums.QuotationStatus;
+import freight.atexproject.service.DashboardService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -99,4 +100,48 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
             "    OR (q.rfq IS NOT NULL AND q.rfq.buyer.id = :buyerId)) " +
             "AND q.status <> freight.atexproject.enums.QuotationStatus.DRAFT")
     long countReceivedForBuyer(@Param("buyerId") UUID buyerId);
+
+
+
+
+    @Query("SELECT COUNT(q) FROM Quotation q WHERE q.status = :status")
+    long countByStatus(@Param("status") QuotationStatus status);
+
+    @Query("""
+    SELECT q.supplier.id, q.supplier.companyName, q.supplier.firstName, q.supplier.lastName,
+           SUM(CASE WHEN q.status = 'ACCEPTED' THEN 1 ELSE 0 END),
+           COUNT(q)
+    FROM Quotation q
+    WHERE q.status IN ('ACCEPTED', 'REJECTED', 'WITHDRAWN')
+    GROUP BY q.supplier.id, q.supplier.companyName, q.supplier.firstName, q.supplier.lastName
+    ORDER BY SUM(CASE WHEN q.status = 'ACCEPTED' THEN 1 ELSE 0 END) DESC
+    """)
+    List<Object[]> findSupplierPerformanceRaw(Pageable pageable);
+
+    @Query(value = """
+    SELECT
+        AVG(EXTRACT(EPOCH FROM (q.submitted_at - COALESCE(i.forwarded_at, r.published_at))) / 86400.0) AS avgDays,
+        COUNT(*) AS sampleSize
+    FROM quotations q
+    LEFT JOIN inquiries i ON i.id = q.inquiry_id
+    LEFT JOIN rfqs r ON r.id = q.rfq_id
+    WHERE q.submitted_at IS NOT NULL
+      AND (i.forwarded_at IS NOT NULL OR r.published_at IS NOT NULL)
+    """, nativeQuery = true)
+    DashboardService.AvgResponseTimeProjection findAvgResponseTimeRaw();
+
+    @Query(value = """
+    SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM quotation_negotiations
+    GROUP BY 1 ORDER BY 1
+    """, nativeQuery = true)
+    List<Object[]> countNegotiationsByMonthRaw();
+
+    @Query(value = """
+    SELECT currency, SUM(price * COALESCE(available_quantity, 1))
+    FROM quotations
+    WHERE status = 'ACCEPTED'
+    GROUP BY currency
+    """, nativeQuery = true)
+    List<Object[]> sumFinancialVolumeByCurrencyRaw();
 }

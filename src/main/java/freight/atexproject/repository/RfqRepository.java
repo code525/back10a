@@ -70,4 +70,35 @@ public interface RfqRepository extends JpaRepository<Rfq, UUID>, JpaSpecificatio
     @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(r.status AS string), COUNT(r)) " +
             "FROM Rfq r WHERE r.buyer.id = :buyerId GROUP BY r.status")
     List<StatusCount> countGroupByStatusForBuyer(@Param("buyerId") UUID buyerId);
+
+
+
+    @Query(value = """
+    SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM rfqs
+    WHERE status != 'DRAFT'
+    GROUP BY 1 ORDER BY 1
+    """, nativeQuery = true)
+    List<Object[]> countRfqsByMonthRaw();
+
+    @Query(value = """
+    SELECT product_category, COUNT(*) AS cnt
+    FROM rfqs
+    WHERE status != 'DRAFT' AND product_category IS NOT NULL
+    GROUP BY product_category ORDER BY cnt DESC LIMIT 10
+    """, nativeQuery = true)
+    List<Object[]> countRfqsByCategoryRaw();
+
+    @Query(value = """
+    SELECT destination_country, COUNT(*) AS cnt
+    FROM rfqs
+    WHERE status != 'DRAFT' AND destination_country IS NOT NULL
+    GROUP BY destination_country ORDER BY cnt DESC LIMIT 10
+    """, nativeQuery = true)
+    List<Object[]> countRfqsByCountryRaw();
+
+
+
+
+    long countByStatus(RfqStatus status);
 }

@@ -109,4 +109,8 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
     @Query("SELECT new freight.atexproject.dtos.StatusCount(CAST(p.status AS string), COUNT(p)) " +
             "FROM Product p WHERE p.supplier.id = :supplierId GROUP BY p.status")
     List<StatusCount> countGroupByStatusForSupplier(@Param("supplierId") UUID supplierId);
+
+
+
+    long countByStatus(ProductStatus status);
 }
