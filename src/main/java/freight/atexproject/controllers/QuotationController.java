@@ -3,6 +3,10 @@ package freight.atexproject.controllers;
 import freight.atexproject.dtos.*;
 import freight.atexproject.enums.QuotationStatus;
 import freight.atexproject.service.QuotationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -18,6 +22,9 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
+// @Tag : regroupe tous les endpoints de cette classe sous une section
+// "Quotations" dans l'UI Swagger, avec une description visible en haut de section.
+@Tag(name = "Quotations", description = "Soumission d'offres, cycle de vie (submit/withdraw/review) et négociation buyer/supplier")
 @RestController
 @RequestMapping("/quotations")
 public class QuotationController {
@@ -28,6 +35,8 @@ public class QuotationController {
         this.quotationService = quotationService;
     }
 
+    // @Operation : titre + description de CET endpoint précis dans l'UI.
+    @Operation(summary = "Créer une quotation (brouillon)", description = "Le fournisseur crée une offre en statut DRAFT, liée à une Inquiry ou un RFQ.")
     @PostMapping
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> create(
@@ -39,16 +48,22 @@ public class QuotationController {
                 .body(ApiResponse.success(response, "Quotation created successfully"));
     }
 
+    @Operation(summary = "Détail d'une quotation par ID")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Quotation trouvée"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Quotation introuvable ou non accessible")
+    })
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> getById(
-            @PathVariable UUID id,
+            @Parameter(description = "ID de la quotation") @PathVariable UUID id,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
         QuotationResponse response = quotationService.findById(id, userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @Operation(summary = "Lister toutes les quotations (admin)", description = "Vue d'ensemble paginée et filtrable, réservée à l'ADMIN.")
     @GetMapping("/admin")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Page<QuotationSummaryResponse>>> getAllForAdmin(
@@ -68,7 +83,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 
-    // Buyer/Admin: quotations received for a specific Inquiry
+    @Operation(summary = "Quotations reçues pour une Inquiry", description = "Accessible au buyer propriétaire de l'Inquiry, ou à l'admin.")
     @GetMapping("/by-inquiry/{inquiryId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER')")
     public ResponseEntity<ApiResponse<Page<QuotationSummaryResponse>>> getByInquiry(
@@ -87,7 +102,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 
-    // Buyer/Admin: quotations received for a specific RFQ
+    @Operation(summary = "Quotations reçues pour un RFQ", description = "Accessible au buyer propriétaire du RFQ, ou à l'admin.")
     @GetMapping("/by-rfq/{rfqId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER')")
     public ResponseEntity<ApiResponse<Page<QuotationSummaryResponse>>> getByRfq(
@@ -106,6 +121,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 
+    @Operation(summary = "Mes quotations (fournisseur)", description = "Liste paginée des offres soumises par le fournisseur authentifié.")
     @GetMapping("/my")
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<Page<QuotationSummaryResponse>>> getMyQuotations(
@@ -123,6 +139,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(result));
     }
 
+    @Operation(summary = "Modifier une quotation (DRAFT uniquement)")
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> update(
@@ -134,6 +151,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Quotation updated successfully"));
     }
 
+    @Operation(summary = "Soumettre une quotation", description = "Passe la quotation de DRAFT à SUBMITTED, visible par le buyer.")
     @PostMapping("/{id}/submit")
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> submit(
@@ -144,6 +162,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Quotation submitted successfully"));
     }
 
+    @Operation(summary = "Retirer une quotation soumise")
     @PostMapping("/{id}/withdraw")
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> withdraw(
@@ -154,7 +173,10 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Quotation withdrawn successfully"));
     }
 
-    // Buyer only — admin does not review quotations per business rules
+    @Operation(
+            summary = "Accepter ou rejeter une quotation (première réponse)",
+            description = "Réservé au buyer. Ne sert que pour la toute première décision sur une offre SUBMITTED, avant toute négociation."
+    )
     @PostMapping("/{id}/review")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> review(
@@ -165,6 +187,8 @@ public class QuotationController {
         QuotationResponse response = quotationService.review(id, request, userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(response, "Quotation reviewed successfully"));
     }
+
+    @Operation(summary = "Supprimer une quotation (DRAFT uniquement)")
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('SUPPLIER')")
     public ResponseEntity<ApiResponse<Void>> delete(
@@ -175,6 +199,14 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(null, "Quotation deleted successfully"));
     }
 
+    @Operation(
+            summary = "Envoyer une contre-proposition",
+            description = "Le buyer ou le fournisseur (selon à qui c'est le tour) soumet une nouvelle proposition de prix/conditions. Passe la quotation en NEGOTIATING."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Contre-offre enregistrée"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Ce n'est pas le tour de l'appelant, ou données invalides")
+    })
     @PostMapping("/{id}/counter-offer")
     @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> counterOffer(
@@ -186,6 +218,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Counter-offer submitted"));
     }
 
+    @Operation(summary = "Accepter la dernière proposition adverse", description = "Clôt la négociation par une attribution (ACCEPTED).")
     @PostMapping("/{id}/negotiation/accept")
     @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> acceptNegotiation(
@@ -196,6 +229,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Negotiation accepted"));
     }
 
+    @Operation(summary = "Rejeter/clore la négociation", description = "Rejet définitif (REJECTED), avec raison optionnelle.")
     @PostMapping("/{id}/negotiation/reject")
     @PreAuthorize("hasAnyRole('BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<QuotationResponse>> rejectNegotiation(
@@ -207,6 +241,7 @@ public class QuotationController {
         return ResponseEntity.ok(ApiResponse.success(response, "Negotiation rejected"));
     }
 
+    @Operation(summary = "Historique complet de la négociation", description = "Fil de discussion horodaté des contre-propositions successives.")
     @GetMapping("/{id}/negotiations")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<List<NegotiationResponse>>> getNegotiations(

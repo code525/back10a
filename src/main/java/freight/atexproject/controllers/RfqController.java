@@ -6,6 +6,9 @@ import freight.atexproject.enums.RfqPriority;
 import freight.atexproject.enums.RfqStatus;
 import freight.atexproject.service.RfqService;
 import freight.atexproject.service.SupplierMatchingService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
+@Tag(name = "RFQ", description = "Request For Quotation : cycle de vie DRAFT → SUBMITTED → PUBLISHED → AWARDED, matching fournisseur IA")
 @RestController
 @RequestMapping("/rfqs")
 public class RfqController {
@@ -33,6 +37,7 @@ public class RfqController {
         this.rfqService = rfqService;
     }
 
+    @Operation(summary = "Créer un RFQ (brouillon)", description = "Le buyer crée une demande de devis générale (non liée à un produit précis), en statut DRAFT.")
     @PostMapping
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<RfqResponse>> create(
@@ -44,6 +49,7 @@ public class RfqController {
                 .body(ApiResponse.success(response, "RFQ created successfully"));
     }
 
+    @Operation(summary = "Détail d'un RFQ par ID", description = "La visibilité (ex. masquage des RFQ en DRAFT) dépend du rôle de l'appelant.")
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<RfqResponse>> getById(
@@ -55,6 +61,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @Operation(summary = "Détail d'un RFQ par référence")
     @GetMapping("/reference/{referenceNumber}")
     @PreAuthorize("hasAnyRole('ADMIN', 'BUYER', 'SUPPLIER')")
     public ResponseEntity<ApiResponse<RfqResponse>> getByReferenceNumber(
@@ -66,6 +73,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @Operation(summary = "Lister tous les RFQ (admin)", description = "Vue d'ensemble paginée, filtrable par statut, priorité, buyer et recherche textuelle.")
     @GetMapping("/admin")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Page<RfqSummaryResponse>>> getAllForAdmin(
@@ -83,6 +91,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(rfqs));
     }
 
+    @Operation(summary = "Mes RFQ (buyer)", description = "Liste paginée des RFQ créés par le buyer authentifié.")
     @GetMapping("/my")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<Page<RfqSummaryResponse>>> getMyRfqs(
@@ -102,6 +111,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(rfqs));
     }
 
+    @Operation(summary = "RFQ publiés (fournisseur)", description = "Permet au fournisseur de parcourir les RFQ publiés, en complément du matching IA.")
     // Suppliers: browse all published RFQs (used alongside matching)
     @GetMapping("/published")
     @PreAuthorize("hasRole('SUPPLIER')")
@@ -117,6 +127,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(rfqs));
     }
 
+    @Operation(summary = "Modifier un RFQ")
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<RfqResponse>> update(
@@ -128,6 +139,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response, "RFQ updated successfully"));
     }
 
+    @Operation(summary = "Soumettre le RFQ pour validation admin", description = "Passe le RFQ de DRAFT à SUBMITTED.")
     @PostMapping("/{id}/submit")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<RfqResponse>> submit(
@@ -138,6 +150,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response, "RFQ submitted for admin review"));
     }
 
+    @Operation(summary = "Annuler un RFQ")
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<RfqResponse>> cancel(
@@ -148,6 +161,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response, "RFQ cancelled successfully"));
     }
 
+    @Operation(summary = "Valider ou rejeter un RFQ (admin)", description = "APPROVED ou REJECTED avec motif obligatoire en cas de rejet.")
     @PostMapping("/{id}/validate")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<RfqResponse>> validate(
@@ -169,6 +183,7 @@ public class RfqController {
 //        return ResponseEntity.ok(ApiResponse.success(response, "RFQ published successfully"));
 //    }
 
+    @Operation(summary = "Attribuer le RFQ au fournisseur retenu", description = "Déclenché après acceptation finale d'une quotation par le buyer.")
     @PostMapping("/{id}/award")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<RfqResponse>> award(
@@ -179,6 +194,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(response, "Supplier awarded successfully"));
     }
 
+    @Operation(summary = "Supprimer un RFQ")
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('BUYER')")
     public ResponseEntity<ApiResponse<Void>> delete(
@@ -189,6 +205,16 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(null, "RFQ deleted successfully"));
     }
 
+    @Operation(
+            summary = "Matching fournisseur (IA)",
+            description = "Calcule le score des fournisseurs pour ce RFQ : 55% règles métier (pays, incoterms, "
+                    + "certifications, quantités, catégorie) + 45% similarité sémantique par embeddings. "
+                    + "Retourne le Top 5 fournisseurs classés par pertinence, avec le détail du score."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Top 5 fournisseurs classés par score de pertinence"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "RFQ introuvable")
+    })
     @GetMapping("/{id}/match")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<List<SupplierMatchResult>>> matchSuppliers(
@@ -198,6 +224,7 @@ public class RfqController {
         return ResponseEntity.ok(ApiResponse.success(results));
     }
 
+    @Operation(summary = "Publier le RFQ vers un fournisseur", description = "Suite au matching, l'admin publie le RFQ vers le fournisseur sélectionné, qui est alors invité à soumettre une offre.")
     @PostMapping("/{rfqId}/publish-to/{supplierId}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<RfqResponse>> publishToSupplier(
