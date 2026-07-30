@@ -35,5 +35,7 @@ public interface QuotationMapper {
     @Mapping(target = "parentTitle",
             expression = "java(quotation.getInquiry() != null ? quotation.getInquiry().getTitle() : quotation.getRfq().getTitle())")
     @Mapping(target = "supplierCompanyName", source = "supplier.companyName")
+    @Mapping(target = "supplierId", source = "supplier.id")
+
     QuotationSummaryResponse toSummaryResponse(Quotation quotation);
 }

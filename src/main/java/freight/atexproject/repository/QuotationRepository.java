@@ -130,6 +130,27 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
     """, nativeQuery = true)
     DashboardService.AvgResponseTimeProjection findAvgResponseTimeRaw();
 
+    interface AvgResponseTimeProjection {
+        Double getAvgDays();
+        Long getSampleSize();
+    }
+
+    @Query(value = """
+    SELECT
+        AVG(EXTRACT(EPOCH FROM 
+        (q.submitted_at - COALESCE(i.forwarded_at, r.published_at))) / 86400.0) AS avgDays,
+        COUNT(*) AS sampleSize
+    FROM quotations q
+    LEFT JOIN inquiries i ON i.id = q.inquiry_id
+    LEFT JOIN rfqs r ON r.id = q.rfq_id
+    WHERE q.supplier_id = :supplierId
+      AND q.submitted_at IS NOT NULL
+      AND (i.forwarded_at IS NOT NULL OR r.published_at IS NOT NULL)
+    """, nativeQuery = true)
+    AvgResponseTimeProjection findAvgResponseTimeBySupplierRaw(
+            @Param("supplierId") UUID supplierId
+    );
+
     @Query(value = """
     SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month, COUNT(*) AS cnt
     FROM quotation_negotiations
@@ -144,4 +165,13 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
     GROUP BY currency
     """, nativeQuery = true)
     List<Object[]> sumFinancialVolumeByCurrencyRaw();
+
+    long countBySupplierIdAndStatus(UUID supplierId, QuotationStatus status);
+
+    @Query("SELECT COUNT(q) FROM Quotation q WHERE q.supplier.id = :supplierId AND q.status IN :statuses")
+    long countBySupplierIdAndStatusIn(
+            @Param("supplierId") UUID supplierId,
+            @Param("statuses") List<QuotationStatus> statuses
+    );
+
 }

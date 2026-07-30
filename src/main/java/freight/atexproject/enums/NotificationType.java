@@ -14,5 +14,7 @@ public enum NotificationType {
     QUOTATION_WITHDRAWN,
 
     // Negotiation events
-    QUOTATION_COUNTERED
+    QUOTATION_COUNTERED,
+    // notification
+    MESSAGE_RECEIVED
 }

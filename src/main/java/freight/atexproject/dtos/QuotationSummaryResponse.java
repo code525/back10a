@@ -18,6 +18,8 @@ public record QuotationSummaryResponse(
 
         String parentReferenceNumber,
         String parentTitle,
+
+        UUID supplierId,
         String supplierCompanyName,
         QuotationStatus status,
         BigDecimal price,

@@ -113,4 +113,8 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
 
 
     long countByStatus(ProductStatus status);
+
+
+    long countBySupplierId(UUID supplierId);
+    long countBySupplierIdAndStatus(UUID supplierId, ProductStatus status);
 }
