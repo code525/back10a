@@ -25,5 +25,11 @@ public interface RfqMapper {
     RfqResponse toResponse(Rfq rfq);
 
     @Mapping(target = "buyerCompanyName", source = "buyer.companyName")
+    @Mapping(target = "form",             source = "form")
     RfqSummaryResponse toSummaryResponse(Rfq rfq);
+
+
+
+//    @Mapping(target = "buyerCompanyName", source = "buyer.companyName")
+//    RfqSummaryResponse toSummaryResponse(Rfq rfq);
 }

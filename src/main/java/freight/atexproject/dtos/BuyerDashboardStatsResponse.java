@@ -17,4 +17,9 @@ public class BuyerDashboardStatsResponse {
     private List<StatusCount> myInquiriesByStatus;
     private long totalQuotationsReceived;
     private long unreadNotifications;
+
+
+
+
+
 }
