@@ -18,8 +18,4 @@ public class BuyerDashboardStatsResponse {
     private long totalQuotationsReceived;
     private long unreadNotifications;
 
-
-
-
-
 }

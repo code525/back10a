@@ -91,6 +91,26 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.success(response, "User updated successfully"));
     }
 
+    @PatchMapping("/me/email")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<UserResponse>> changeMyEmail(
+            @Valid @RequestBody ChangeEmailRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        UserResponse response = userService.changeEmail(userDetails.getUsername(), request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Email updated successfully"));
+    }
+
+    @PatchMapping("/me/password")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<Void>> changeMyPassword(
+            @Valid @RequestBody ChangePasswordRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        userService.changePassword(userDetails.getUsername(), request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Password updated successfully"));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteUser(@PathVariable UUID id) {

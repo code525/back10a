@@ -1,16 +1,17 @@
 package freight.atexproject.service;
 
-import freight.atexproject.dtos.UpdateUserRequest;
-import freight.atexproject.dtos.UserResponse;
+import freight.atexproject.dtos.*;
 import freight.atexproject.entity.User;
 import freight.atexproject.enums.Role;
 import freight.atexproject.enums.UserStatus;
+import freight.atexproject.exceptions.BusinessException;
 import freight.atexproject.exceptions.ResourceNotFoundException;
 import freight.atexproject.mapper.UserMapper;
 import freight.atexproject.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,10 +23,12 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final UserMapper userMapper;
+    private final PasswordEncoder passwordEncoder;
 
-    public UserServiceImpl(UserRepository userRepository, UserMapper userMapper) {
+    public UserServiceImpl(UserRepository userRepository, UserMapper userMapper, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.userMapper = userMapper;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Override
@@ -50,6 +53,7 @@ public class UserServiceImpl implements UserService {
                 .map(userMapper::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
     }
+
     @Override
     @Transactional
     public UserResponse updateCurrentUser(String email, UpdateUserRequest request) {
@@ -92,5 +96,45 @@ public class UserServiceImpl implements UserService {
         return userRepository.findByEmail(email)
                 .map(userMapper::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+    }
+
+    // --- Nouveau : changement d'email en self-service ---
+    @Override
+    @Transactional
+    public UserResponse changeEmail(String currentEmail, ChangeEmailRequest request) {
+        User user = userRepository.findByEmail(currentEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", currentEmail));
+
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new BusinessException("Current password is incorrect");
+        }
+
+        if (!request.newEmail().equalsIgnoreCase(user.getEmail())
+                && userRepository.existsByEmail(request.newEmail())) {
+            throw new BusinessException("This email is already in use");
+        }
+
+        user.setEmail(request.newEmail());
+        User updated = userRepository.save(user);
+
+        log.info("Email changed (self-service) for user id {}: new email {}", updated.getId(), updated.getEmail());
+        return userMapper.toResponse(updated);
+    }
+
+    // --- Nouveau : changement de mot de passe en self-service ---
+    @Override
+    @Transactional
+    public void changePassword(String email, ChangePasswordRequest request) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new BusinessException("Current password is incorrect");
+        }
+
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
+
+        log.info("Password changed (self-service) for user: {}", email);
     }
 }

@@ -1,6 +1,8 @@
 package freight.atexproject.service;
 
 
+import freight.atexproject.dtos.ChangeEmailRequest;
+import freight.atexproject.dtos.ChangePasswordRequest;
 import freight.atexproject.dtos.UpdateUserRequest;
 import freight.atexproject.dtos.UserResponse;
 import freight.atexproject.enums.Role;
@@ -23,6 +25,9 @@ public interface UserService {
     UserResponse updateUser(UUID id, UpdateUserRequest request);
 
     void deleteUser(UUID id);
+
+    UserResponse changeEmail(String currentEmail, ChangeEmailRequest request);
+    void changePassword(String email, ChangePasswordRequest request);
 
     UserResponse getCurrentUser(String email);
 }
